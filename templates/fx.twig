@@ -1,0 +1,28 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('fx') }}</h1>
+<p>{{ t('fx_help') }}</p><p>{{ t('decimal_help') }} {{ separator }}</p>
+{% if user.role != 'reader' %}
+{% if preview %}
+<p>{{ t('quantity') }}: {{ preview.quantity }} &middot; {{ t('carrying') }}: {{ preview.carrying|money(company.base_currency) }}</p>
+<table><thead><tr><th>{{ t('account') }}</th><th>{{ t('side') }}</th><th>{{ t('amount') }}</th><th>{{ t('base_amount') }}</th><th>{{ t('position_delta') }}</th></tr></thead><tbody>
+{% for line in preview.lines %}<tr><td>{{ line.account }}</td><td>{{ t(line.side) }}</td><td>{{ line.amount|money(line.currency) }}</td><td>{{ line.base|money(company.base_currency) }}</td><td>{{ line.delta }}</td></tr>{% endfor %}
+</tbody></table><p>{{ t('stale_help') }}</p>
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="post"><input type="hidden" name="fingerprint" value="{{ preview.fingerprint }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+{% for key in ['date','kind','account','counter','gain','loss','rate','quantity'] %}<input type="hidden" name="{{ key }}" value="{{ input[key] ?? '' }}">{% endfor %}
+<button>{{ t('confirm_fx') }}</button></form>
+{% endif %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="preview">
+<label>{{ t('date') }}<input type="date" name="date" value="{{ today }}" required></label>
+<label>{{ t('kind') }}<select name="kind">{% for kind in ['fx_settlement','fx_revaluation'] %}<option value="{{ kind }}">{{ t('kind.' ~ kind) }}</option>{% endfor %}</select></label>
+{% for key, label in {'account':'account','counter':'counter','gain':'gain','loss':'loss'} %}
+<label>{{ t(label) }}<select name="{{ key }}">{% for account in accounts %}{% if account.active and not account.is_group %}<option value="{{ account.id }}" {{ (key == 'gain' and account.code == '4100') or (key == 'loss' and account.code == '5100') ? 'selected' : '' }}>{{ account.code }} {{ account.name }} {{ account.currency ?? '' }}</option>{% endif %}{% endfor %}</select></label>
+{% endfor %}
+<label>{{ t('rate') }}<input name="rate" inputmode="decimal" required></label>
+<label>{{ t('settled_quantity') }}<input name="quantity" inputmode="decimal"></label>
+<button>{{ t('preview') }}</button>
+</form>
+{% endif %}
+{% endblock %}

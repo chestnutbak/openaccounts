@@ -1,0 +1,30 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('accounts') }}</h1>
+<table><thead><tr><th>{{ t('code') }}</th><th>{{ t('name') }}</th><th>{{ t('category') }}</th><th>{{ t('currency') }}</th><th>{{ t('quantity') }}</th><th>{{ t('carrying') }}</th><th>{{ t('status') }}</th></tr></thead><tbody>
+{% for account in accounts %}
+<tr><td>{{ account.code }}</td><td>
+{% if user.role != 'reader' %}
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="edit"><input type="hidden" name="account" value="{{ account.id }}">
+<input aria-label="{{ t('name') }}" name="name" value="{{ account.name }}" required>
+<select aria-label="{{ t('active') }}" name="active"><option value="1" {{ account.active ? 'selected' : '' }}>{{ t('active') }}</option><option value="0" {{ not account.active ? 'selected' : '' }}>{{ t('inactive') }}</option></select><button>{{ t('save') }}</button></form>
+{% else %}{{ account.name }}{% endif %}
+</td><td>{{ t('category.' ~ account.category) }}</td><td>{{ account.currency ?? '' }}</td>
+<td>{{ account.currency ? positions[account.id].quantity : '' }}</td><td>{{ account.currency ? positions[account.id].carrying|money(company.base_currency) : '' }}</td>
+<td>{{ t(account.is_group ? 'group' : (account.active ? 'active' : 'inactive')) }}</td></tr>
+{% endfor %}
+</tbody></table>
+{% if user.role != 'reader' %}
+<h2>{{ t('new_account') }}</h2>
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t('code') }}<input name="code" required maxlength="32"></label>
+<label>{{ t('name') }}<input name="name" required maxlength="160"></label>
+<label>{{ t('category') }}<select name="category">{% for key in ['asset','liability','equity','income','expense'] %}<option value="{{ key }}">{{ t('category.' ~ key) }}</option>{% endfor %}</select></label>
+<label>{{ t('position_currency') }}<input name="currency" maxlength="3"></label>
+<label>{{ t('parent') }}<select name="parent"><option value="">{{ t('none') }}</option>{% for account in accounts %}{% if account.is_group %}<option value="{{ account.id }}">{{ account.code }} {{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+<label><input type="checkbox" name="group" value="1">{{ t('group') }}</label>
+<button>{{ t('save') }}</button>
+</form>
+{% endif %}
+{% endblock %}

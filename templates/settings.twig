@@ -1,0 +1,9 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('settings') }}</h1><p>{{ t('settings_help') }}</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+{% for key in ['name','base_currency','locale','timezone','fiscal_start'] %}
+<label>{{ t(key) }}<input name="{{ key }}" value="{{ company[key] }}" required></label>
+{% endfor %}
+<button>{{ t('save') }}</button></form>
+{% endblock %}

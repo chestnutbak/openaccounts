@@ -1,0 +1,349 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenAccounts\Tests\Integration;
+
+use Brick\Math\BigDecimal;
+use OpenAccounts\Accounting\AccountingError;
+use OpenAccounts\Accounting\Ledger;
+use OpenAccounts\Accounting\Reports;
+use OpenAccounts\Http\Application;
+use OpenAccounts\Infrastructure\Config;
+use OpenAccounts\Infrastructure\Database;
+use OpenAccounts\Installation\Installer;
+use PDO;
+use PHPUnit\Framework\TestCase;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
+
+final class LedgerTest extends TestCase
+{
+    private PDO $db;
+    private Ledger $ledger;
+    private Installer $installer;
+    /** @var array<string, int> */
+    private array $accounts;
+
+    protected function setUp(): void
+    {
+        $dsn = getenv('OA_TEST_DSN');
+        if ($dsn === false || $dsn === '') {
+            self::markTestSkipped('Set OA_TEST_DSN for a disposable real MySQL/MariaDB database.');
+        }
+        $this->db = Database::connect($dsn, getenv('OA_TEST_USER') ?: 'root', getenv('OA_TEST_PASSWORD') ?: '');
+        $name = (string) $this->db->query('SELECT DATABASE()')->fetchColumn();
+        if (!preg_match('/^oa_test_[a-z0-9_]+$/D', $name)) {
+            self::fail('Integration tests may only use a dedicated oa_test_ database.');
+        }
+        $this->resetSchema();
+        $this->installer = new Installer($this->db, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
+        $this->installer->install($this->setupInput());
+        $this->ledger = new Ledger($this->db);
+        $this->accounts = [];
+        foreach ($this->ledger->accounts() as $account) {
+            $this->accounts[$account['code']] = $account['id'];
+        }
+        $_SESSION = ['csrf' => str_repeat('b', 64), 'user' => 1];
+    }
+
+    private function resetSchema(): void
+    {
+        $this->db->exec('SET FOREIGN_KEY_CHECKS = 0');
+        foreach (['audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
+            $this->db->exec('DROP TABLE IF EXISTS '.$table);
+        }
+        $this->db->exec('SET FOREIGN_KEY_CHECKS = 1');
+    }
+
+    /** @return array<string, string> */
+    private function setupInput(): array
+    {
+        return ['token' => str_repeat('a', 64), 'company' => 'Fixture company', 'currency' => 'USD', 'email' => 'admin@example.test', 'password' => 'fixture-password-only', 'locale' => 'en', 'timezone' => 'UTC', 'fiscal_start' => '01-01'];
+    }
+
+    /** @return array{account: int, side: string, currency: string, amount: string, rate: string} */
+    private function line(int $account, string $side, string $amount, string $currency = 'USD', string $rate = '1'): array
+    {
+        return compact('account', 'side', 'currency', 'amount', 'rate');
+    }
+
+    /** @param list<array{account: int, side: string, currency: string, amount: string, rate: string}> $lines */
+    private function posted(array $lines, string $date = '2026-01-01'): int
+    {
+        $id = $this->ledger->draft(1, $date, 'Fixture journal', $lines, bin2hex(random_bytes(32)));
+        $this->ledger->post(1, $id);
+        return $id;
+    }
+
+    private function foreignPosition(string $category = 'asset'): int
+    {
+        $id = $this->ledger->addAccount(1, 'EUR', 'EUR position', $category, 'EUR');
+        $this->posted([
+            $this->line($id, $category === 'asset' ? 'debit' : 'credit', '100', 'EUR', '1.20'),
+            $this->line($this->accounts['3000'], $category === 'asset' ? 'credit' : 'debit', '120'),
+        ]);
+        return $id;
+    }
+
+    public function testBalancedPostingIsIdempotentAndReportsExcludeDrafts(): void
+    {
+        $lines = [$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['3000'], 'credit', '100')];
+        $key = bin2hex(random_bytes(32));
+        $id = $this->ledger->draft(1, '2026-01-01', 'Opening', $lines, $key);
+        self::assertSame($id, $this->ledger->draft(1, '2026-01-01', 'Opening', $lines, $key));
+        $this->ledger->post(1, $id);
+        $this->ledger->post(1, $id);
+        $this->ledger->draft(1, '2026-01-02', 'Draft not included', [$this->line($this->accounts['1000'], 'debit', '5'), $this->line($this->accounts['4000'], 'credit', '5')], bin2hex(random_bytes(32)));
+        $report = (new Reports($this->db))->financial('2026-01-01', '2026-12-31');
+        self::assertTrue(BigDecimal::of($report['assets'])->isEqualTo('100'));
+        self::assertTrue(BigDecimal::of($report['equity'])->isEqualTo('100'));
+        self::assertTrue(BigDecimal::of($report['equation'])->isZero());
+        self::assertCount(10, $report['accounts']);
+        self::assertSame('1', (string) $this->db->query("SELECT COUNT(*) FROM audit_events WHERE action = 'journal.posted'")->fetchColumn());
+    }
+
+    public function testUnbalancedJournalFailsWithoutPartialPosting(): void
+    {
+        $id = $this->ledger->draft(1, '2026-01-01', 'Unbalanced', [$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['3000'], 'credit', '99')], bin2hex(random_bytes(32)));
+        try {
+            $this->ledger->post(1, $id);
+            self::fail('Unbalanced entry must be rejected.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('balance', $e->getMessage());
+        }
+        self::assertSame('draft', $this->ledger->journal($id)['status']);
+        self::assertSame('0', (string) $this->db->query("SELECT COUNT(*) FROM audit_events WHERE action = 'journal.posted'")->fetchColumn());
+    }
+
+    public function testLockedPeriodBlocksPostingThenAuditedUnlockAllowsIt(): void
+    {
+        $id = $this->ledger->draft(1, '2026-01-01', 'Opening', [$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['3000'], 'credit', '100')], bin2hex(random_bytes(32)));
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', true);
+        try {
+            $this->ledger->post(1, $id);
+            self::fail('Locked posting must fail.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('locked', $e->getMessage());
+        }
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', false);
+        $this->ledger->post(1, $id);
+        self::assertSame('posted', $this->ledger->journal($id)['status']);
+    }
+
+    public function testReversalPreservesHistoryAndCannotEditPostedEntry(): void
+    {
+        $id = $this->posted([$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['3000'], 'credit', '100')]);
+        $key = bin2hex(random_bytes(32));
+        $reversal = $this->ledger->reverse(1, $id, '2026-01-02', $key);
+        self::assertSame($reversal, $this->ledger->reverse(1, $id, '2026-01-02', $key));
+        self::assertSame('posted', $this->ledger->journal($id)['status']);
+        self::assertTrue(BigDecimal::of($this->ledger->position($this->accounts['1000'])['carrying'])->isZero());
+        $this->expectException(AccountingError::class);
+        $this->ledger->draft(1, '2026-01-01', 'Changed', [$this->line($this->accounts['1000'], 'debit', '1'), $this->line($this->accounts['3000'], 'credit', '1')], bin2hex(random_bytes(32)), $id);
+    }
+
+    public function testRevaluationPartialSettlementAndFinalSettlementDoNotDoubleCountFx(): void
+    {
+        $foreign = $this->foreignPosition();
+        $preview = $this->ledger->previewFx('fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0');
+        self::assertTrue(BigDecimal::of($preview['lines'][0]['base'])->isEqualTo('10'));
+        self::assertSame('0', $preview['lines'][0]['delta']);
+        $this->ledger->fx(1, '2026-01-02', 'fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0', $preview['fingerprint'], bin2hex(random_bytes(32)));
+        $preview = $this->ledger->previewFx('fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.40', '40');
+        self::assertSame('52.00', $preview['lines'][0]['base']);
+        self::assertSame('56.00', $preview['lines'][1]['base']);
+        self::assertSame('4.00', $preview['lines'][2]['base']);
+        $this->ledger->fx(1, '2026-01-03', 'fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.40', '40', $preview['fingerprint'], bin2hex(random_bytes(32)));
+        $preview = $this->ledger->previewFx('fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.40', '60');
+        self::assertSame('78.00000000', $preview['lines'][0]['base']);
+        $this->ledger->fx(1, '2026-01-04', 'fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.40', '60', $preview['fingerprint'], bin2hex(random_bytes(32)));
+        self::assertTrue(BigDecimal::of($this->ledger->position($foreign)['quantity'])->isZero());
+        self::assertTrue(BigDecimal::of($this->ledger->position($foreign)['carrying'])->isZero());
+        $report = (new Reports($this->db))->financial('2026-01-01', '2026-12-31');
+        self::assertTrue(BigDecimal::of($report['profit'])->isEqualTo('20'));
+        self::assertTrue(BigDecimal::of($report['assets'])->isEqualTo('140'));
+        self::assertTrue(BigDecimal::of($report['equation'])->isZero());
+    }
+
+    public function testLiabilitySettlementGainSignsAndStalePreviewProtection(): void
+    {
+        $foreign = $this->foreignPosition('liability');
+        $preview = $this->ledger->previewFx('fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.10', '100');
+        self::assertSame('debit', $preview['lines'][0]['side']);
+        self::assertSame('credit', $preview['lines'][1]['side']);
+        self::assertSame('credit', $preview['lines'][2]['side']);
+        self::assertSame('10.00000000', $preview['lines'][2]['base']);
+        $revalue = $this->ledger->previewFx('fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0');
+        $this->ledger->fx(1, '2026-01-02', 'fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0', $revalue['fingerprint'], bin2hex(random_bytes(32)));
+        $this->expectException(AccountingError::class);
+        $this->ledger->fx(1, '2026-01-03', 'fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.10', '100', $preview['fingerprint'], bin2hex(random_bytes(32)));
+    }
+
+    public function testRateChangesDoNotRepricePostedHistory(): void
+    {
+        $foreign = $this->foreignPosition();
+        $this->ledger->saveRate(1, 'EUR', '2026-01-01', '1.90');
+        self::assertTrue(BigDecimal::of($this->ledger->position($foreign)['carrying'])->isEqualTo('120'));
+        $this->expectException(AccountingError::class);
+        $this->ledger->saveRate(1, 'EUR', '2026-01-01', '');
+    }
+
+    public function testRequestIdentifierCannotSilentlyAcceptDifferentData(): void
+    {
+        $key = bin2hex(random_bytes(32));
+        $lines = [$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['3000'], 'credit', '100')];
+        $this->ledger->draft(1, '2026-01-01', 'Original', $lines, $key);
+        $this->expectException(AccountingError::class);
+        $this->ledger->draft(1, '2026-01-01', 'Different', $lines, $key);
+    }
+
+    public function testExplicitRoundingLineAndZeroThreeDecimalCurrencyPostings(): void
+    {
+        $id = $this->ledger->draft(1, '2026-01-01', 'Currency precision', [
+            $this->line($this->accounts['5000'], 'debit', '1', 'JPY', '0.005'),
+            $this->line($this->accounts['5000'], 'debit', '1.001', 'KWD', '3'),
+            $this->line($this->accounts['3000'], 'credit', '3.01'),
+        ], bin2hex(random_bytes(32)));
+        $this->ledger->post(1, $id);
+        $journal = $this->ledger->journal($id);
+        self::assertTrue(BigDecimal::of($journal['lines'][0]['base_amount'])->isEqualTo('0.01'));
+        self::assertTrue(BigDecimal::of($journal['lines'][1]['base_amount'])->isEqualTo('3.00'));
+        $this->expectException(AccountingError::class);
+        $this->ledger->draft(1, '2026-01-02', 'Missing rate', [$this->line($this->accounts['5000'], 'debit', '1', 'EUR', ''), $this->line($this->accounts['3000'], 'credit', '1')], bin2hex(random_bytes(32)));
+    }
+
+    public function testRepeatedRevaluationAndOversettlementFailAndFxReversalRestoresPosition(): void
+    {
+        $foreign = $this->foreignPosition();
+        $preview = $this->ledger->previewFx('fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0');
+        $id = $this->ledger->fx(1, '2026-01-02', 'fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0', $preview['fingerprint'], bin2hex(random_bytes(32)));
+        try {
+            $this->ledger->previewFx('fx_revaluation', $foreign, $this->accounts['1000'], $this->accounts['4200'], $this->accounts['5200'], '1.30', '0');
+            self::fail('Repeated rate must not double-count revaluation.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('no revaluation', $e->getMessage());
+        }
+        $this->ledger->reverse(1, $id, '2026-01-03', bin2hex(random_bytes(32)));
+        self::assertTrue(BigDecimal::of($this->ledger->position($foreign)['carrying'])->isEqualTo('120'));
+        self::assertTrue(BigDecimal::of($this->ledger->position($foreign)['quantity'])->isEqualTo('100'));
+        $this->expectException(AccountingError::class);
+        $this->ledger->previewFx('fx_settlement', $foreign, $this->accounts['1000'], $this->accounts['4100'], $this->accounts['5100'], '1.40', '101');
+    }
+
+    public function testInstallerTokenAndFailedSchemaRecoveryAndPermanentDisablement(): void
+    {
+        $this->resetSchema();
+        $input = $this->setupInput();
+        $input['token'] = str_repeat('c', 64);
+        try {
+            $this->installer->install($input);
+            self::fail('Invalid token must fail.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('token', $e->getMessage());
+        }
+        self::assertFalse($this->installer->installed());
+        $this->db->exec('CREATE TABLE installation (id TINYINT PRIMARY KEY, schema_version INT NOT NULL, installed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB');
+        $this->installer->install($this->setupInput());
+        self::assertTrue($this->installer->installed());
+        $this->expectException(AccountingError::class);
+        $this->installer->install($this->setupInput());
+    }
+
+    public function testReportOpeningBalancesAndHistoricalUnclosedEarnings(): void
+    {
+        $this->posted([$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['4000'], 'credit', '100')], '2025-12-31');
+        $this->posted([$this->line($this->accounts['5000'], 'debit', '20'), $this->line($this->accounts['1000'], 'credit', '20')], '2026-01-02');
+        $reports = new Reports($this->db);
+        $report = $reports->financial('2026-01-01', '2026-12-31');
+        self::assertTrue(BigDecimal::of($report['profit'])->isEqualTo('-20'));
+        self::assertTrue(BigDecimal::of($report['unclosed_earnings'])->isEqualTo('80'));
+        self::assertTrue(BigDecimal::of($report['equation'])->isZero());
+        $ledger = $reports->generalLedger('2026-01-01', '2026-12-31', $this->accounts['1000']);
+        self::assertTrue(BigDecimal::of($ledger['opening'])->isEqualTo('100'));
+        self::assertTrue(BigDecimal::of($ledger['lines'][0]['running'])->isEqualTo('80'));
+    }
+
+    private function application(bool $rewrite = true, string $base = ''): Application
+    {
+        $config = new Config([
+            'dsn' => getenv('OA_TEST_DSN'), 'db_user' => getenv('OA_TEST_USER') ?: 'root', 'db_password' => getenv('OA_TEST_PASSWORD') ?: '',
+            'setup_token' => str_repeat('a', 64), 'storage' => dirname(__DIR__, 2).'/storage/test',
+            'base_path' => $base, 'production' => false, 'rewrite' => $rewrite,
+        ], dirname(__DIR__, 2));
+        return new Application($this->db, $config);
+    }
+
+    public function testHttpScreensRenderAndReaderCannotMutate(): void
+    {
+        $app = $this->application();
+        foreach (['/', '/accounts', '/journals/new', '/fx', '/rates', '/periods', '/settings', '/users', '/audit', '/reports', '/login'] as $path) {
+            $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost'.$path);
+            $response = $app->handle($request, new Response());
+            self::assertSame(200, $response->getStatusCode(), $path.': '.(string) $response->getBody());
+        }
+        $reader = $this->ledger->addUser(1, 'Reader', 'reader@example.test', 'fixture-reader-only', 'reader');
+        $_SESSION['user'] = $reader;
+        $request = (new ServerRequestFactory())->createServerRequest('POST', 'http://localhost/accounts')->withParsedBody(['csrf' => $_SESSION['csrf']]);
+        self::assertSame(403, $app->handle($request, new Response())->getStatusCode());
+        $this->expectException(AccountingError::class);
+        $this->ledger->addAccount($reader, 'BAD', 'Denied', 'asset', null);
+    }
+
+    public function testCsrfAndRewriteFreeSubdirectoryRoutes(): void
+    {
+        $app = $this->application(false, '/books');
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/books/index.php')->withQueryParams(['route' => '/reports']);
+        $response = $app->handle($request, new Response());
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('href="/books/style.css"', (string) $response->getBody());
+        self::assertSame('/books/index.php?route=%2Faccounts', $app->url('/accounts'));
+        $request = (new ServerRequestFactory())->createServerRequest('POST', 'http://localhost/books/index.php')->withQueryParams(['route' => '/accounts'])->withParsedBody(['csrf' => 'wrong']);
+        self::assertSame(400, $app->handle($request, new Response())->getStatusCode());
+    }
+
+    public function testPostingWaitsForCompanyLockAndSeesNewPeriodLock(): void
+    {
+        $dsn = getenv('OA_TEST_DSN');
+        self::assertIsString($dsn);
+        $other = Database::connect($dsn, getenv('OA_TEST_USER') ?: 'root', getenv('OA_TEST_PASSWORD') ?: '');
+        $id = $this->ledger->draft(1, '2026-01-01', 'Concurrent', [$this->line($this->accounts['1000'], 'debit', '1'), $this->line($this->accounts['3000'], 'credit', '1')], bin2hex(random_bytes(32)));
+        $this->db->beginTransaction();
+        $this->db->query('SELECT id FROM company WHERE id = 1 FOR UPDATE')->fetch();
+        $other->exec('SET innodb_lock_wait_timeout = 1');
+        try {
+            (new Ledger($other))->post(1, $id);
+            self::fail('Posting must wait for the company lock.');
+        } catch (\PDOException $e) {
+            self::assertSame(1205, $e->errorInfo[1]);
+        } finally {
+            $this->db->rollBack();
+        }
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', true);
+        $this->expectException(AccountingError::class);
+        (new Ledger($other))->post(1, $id);
+    }
+
+    public function testConcurrentInstallerCannotClaimSetupAndRetrySucceedsAfterRelease(): void
+    {
+        $this->resetSchema();
+        $dsn = getenv('OA_TEST_DSN');
+        self::assertIsString($dsn);
+        $other = Database::connect($dsn, getenv('OA_TEST_USER') ?: 'root', getenv('OA_TEST_PASSWORD') ?: '');
+        $lock = 'openaccounts-install-'.substr(hash('sha256', (string) $this->db->query('SELECT DATABASE()')->fetchColumn()), 0, 32);
+        $statement = $other->prepare('SELECT GET_LOCK(?, 0)');
+        $statement->execute([$lock]);
+        self::assertSame(1, (int) $statement->fetchColumn());
+        try {
+            $this->installer->install($this->setupInput());
+            self::fail('Concurrent installer must fail.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('in progress', $e->getMessage());
+        } finally {
+            $other->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
+        }
+        self::assertFalse($this->installer->installed());
+        $this->installer->install($this->setupInput());
+        self::assertTrue($this->installer->installed());
+    }
+}

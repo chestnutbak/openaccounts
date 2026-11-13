@@ -1,0 +1,7 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('audit') }}</h1><p>{{ t('audit_help') }}</p>
+<div class="scroll"><table><thead><tr><th>{{ t('timestamp') }}</th><th>{{ t('actor') }}</th><th>{{ t('action') }}</th><th>{{ t('details') }}</th></tr></thead><tbody>
+{% for event in events %}<tr><td>{{ event.created_at }}</td><td>{{ event.name }}</td><td>{{ event.action }}</td><td><pre>{{ event.details }}</pre></td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

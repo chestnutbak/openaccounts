@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" dir="{{ direction }}">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ t('app') }}</title>
+    <link rel="stylesheet" href="{{ asset('/style.css') }}">
+</head>
+<body>
+<header>
+    <a class="brand" href="{{ url('/') }}">{{ t('app') }}</a>
+    {% if user %}
+    <nav aria-label="{{ t('app') }}">
+        {% for path, key in {'/':'home','/accounts':'accounts','/reports':'reports','/rates':'rates','/fx':'fx','/audit':'audit'} %}
+        <a href="{{ url(path) }}">{{ t(key) }}</a>
+        {% endfor %}
+        {% if user.role == 'admin' %}
+        {% for path, key in {'/periods':'periods','/settings':'settings','/users':'users'} %}
+        <a href="{{ url(path) }}">{{ t(key) }}</a>
+        {% endfor %}
+        {% endif %}
+    </nav>
+    <form method="post" action="{{ url('/logout') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <button>{{ t('logout') }}</button>
+    </form>
+    {% endif %}
+</header>
+<main>
+    {% if company.name is defined %}<p>{{ company.name }} &middot; {{ company.base_currency }}</p>{% endif %}
+    {% block content %}{% endblock %}
+</main>
+<footer>{{ t('international_notice') }}</footer>
+</body>
+</html>

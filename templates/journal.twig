@@ -1,0 +1,41 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ journal ? journal.description : t('new_journal') }}</h1>
+<p>{{ t('journal_help') }}</p>
+<p>{{ t('decimal_help') }} <strong>{{ separator }}</strong></p>
+{% if journal and journal.reversal_of %}<p>{{ t('source') }}: <a href="{{ url('/journals/' ~ journal.reversal_of) }}">{{ journal.reversal_of }}</a></p>{% endif %}
+{% if (not journal or journal.status == 'draft') and user.role != 'reader' %}
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="save">
+<label>{{ t('date') }}<input type="date" name="date" value="{{ journal ? journal.entry_date : today }}" required></label>
+<label>{{ t('description') }}<input name="description" value="{{ journal ? journal.description : '' }}" maxlength="255" required></label>
+<div class="scroll"><table><thead><tr><th>{{ t('account') }}</th><th>{{ t('side') }}</th><th>{{ t('currency') }}</th><th>{{ t('amount') }}</th><th>{{ t('rate') }}</th></tr></thead><tbody>
+{% for i in 0..(journal ? max(5, journal.lines|length) : 5) %}
+{% set line = journal ? journal.lines[i] ?? null : null %}
+<tr><td><select name="lines[{{ i }}][account]" aria-label="{{ t('account') }}"><option value="">{{ t('select') }}</option>{% for account in accounts %}{% if not account.is_group and account.active %}<option value="{{ account.id }}" {{ line and line.account_id == account.id ? 'selected' : '' }}>{{ account.code }} {{ account.name }}</option>{% endif %}{% endfor %}</select></td>
+<td><select name="lines[{{ i }}][side]" aria-label="{{ t('side') }}">{% for side in ['debit','credit'] %}<option value="{{ side }}" {{ line and line.side == side ? 'selected' : '' }}>{{ t(side) }}</option>{% endfor %}</select></td>
+<td><input name="lines[{{ i }}][currency]" value="{{ line ? line.currency : company.base_currency }}" maxlength="3" aria-label="{{ t('currency') }}"></td>
+<td><input name="lines[{{ i }}][amount]" value="{{ line ? line.amount|replace({'.': separator}) : '' }}" inputmode="decimal" aria-label="{{ t('amount') }}"></td>
+<td><input name="lines[{{ i }}][rate]" value="{{ line ? line.rate|replace({'.': separator}) : '1' }}" inputmode="decimal" aria-label="{{ t('rate') }}"></td></tr>
+{% endfor %}
+</tbody></table></div>
+<button>{{ t('save') }}</button>
+</form>
+{% endif %}
+{% if journal %}
+<p>{{ journal.entry_date }} &middot; {{ t(journal.status) }} &middot; {{ t('kind.' ~ journal.kind) }}</p>
+<div class="scroll"><table><thead><tr><th>{{ t('account') }}</th><th>{{ t('side') }}</th><th>{{ t('amount') }}</th><th>{{ t('rate') }}</th><th>{{ t('base_amount') }}</th><th>{{ t('position_delta') }}</th></tr></thead><tbody>
+{% for line in journal.lines %}
+<tr><td>{{ line.code }} {{ line.name }}</td><td>{{ t(line.side) }}</td><td>{{ line.amount|money(line.currency) }}</td><td>{{ line.rate }}</td><td>{{ line.base_amount|money(company.base_currency) }}</td><td>{{ line.position_delta }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% if user.role != 'reader' %}
+{% if journal.status == 'draft' %}
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="post"><button>{{ t('post') }}</button></form>
+{% elseif journal.kind != 'reversal' %}
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reverse"><input type="hidden" name="request_key" value="{{ request_key }}">
+<label>{{ t('date') }}<input type="date" name="date" value="{{ today }}" required></label><button>{{ t('reverse') }}</button></form>
+{% endif %}
+{% endif %}
+{% endif %}
+{% endblock %}

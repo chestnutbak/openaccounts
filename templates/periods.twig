@@ -1,0 +1,11 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('periods') }}</h1><p>{{ t('period_help') }}</p>
+<table><thead><tr><th>{{ t('start') }}</th><th>{{ t('end') }}</th><th>{{ t('status') }}</th></tr></thead><tbody>
+{% for period in periods %}<tr><td>{{ period.start_date }}</td><td>{{ period.end_date }}</td><td>{{ t(period.locked ? 'locked' : 'open') }}</td></tr>{% endfor %}
+</tbody></table>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t('start') }}<input type="date" name="start" required></label>
+<label>{{ t('end') }}<input type="date" name="end" required></label>
+<label>{{ t('status') }}<select name="locked"><option value="1">{{ t('locked') }}</option><option value="0">{{ t('open') }}</option></select></label><button>{{ t('save') }}</button></form>
+{% endblock %}

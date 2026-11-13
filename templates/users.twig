@@ -1,0 +1,14 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('users') }}</h1>
+<table><thead><tr><th>{{ t('name') }}</th><th>{{ t('email') }}</th><th>{{ t('role') }}</th></tr></thead><tbody>
+{% for person in users %}<tr><td>{{ person.name }}</td><td>{{ person.email }}</td><td>{{ t('role.' ~ person.role) }}</td></tr>{% endfor %}
+</tbody></table>
+<h2>{{ t('add_user') }}</h2>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t('name') }}<input name="name" required maxlength="160"></label>
+<label>{{ t('email') }}<input type="email" name="email" required></label>
+<label>{{ t('password') }}<input type="password" name="password" required autocomplete="new-password" minlength="12" maxlength="72"></label>
+<label>{{ t('role') }}<select name="role">{% for role in ['accountant','reader','admin'] %}<option value="{{ role }}">{{ t('role.' ~ role) }}</option>{% endfor %}</select></label>
+<button>{{ t('save') }}</button></form>
+{% endblock %}

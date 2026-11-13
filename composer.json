@@ -1,0 +1,40 @@
+{
+    "name": "openaccounts/openaccounts",
+    "description": "Shared-host friendly, country-neutral double-entry accounting",
+    "type": "project",
+    "license": "GPL-3.0-only",
+    "require": {
+        "php": "~8.3.0 || ~8.4.0 || ~8.5.0",
+        "ext-pdo": "*",
+        "ext-pdo_mysql": "*",
+        "ext-mbstring": "*",
+        "ext-intl": "*",
+        "slim/slim": "^4.15",
+        "slim/psr7": "^1.8",
+        "twig/twig": "^3.0",
+        "brick/money": "^0.12"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5",
+        "phpstan/phpstan": "^2.1",
+        "friendsofphp/php-cs-fixer": "^3.0"
+    },
+    "autoload": {
+        "psr-4": { "OpenAccounts\\": "src/" }
+    },
+    "autoload-dev": {
+        "psr-4": { "OpenAccounts\\Tests\\": "tests/" }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --memory-limit=512M",
+        "format": "php-cs-fixer fix",
+        "format:check": "php-cs-fixer fix --dry-run --diff",
+        "package": "@php bin/package.php"
+    },
+    "config": {
+        "sort-packages": true,
+        "platform": { "php": "8.3.0" },
+        "allow-plugins": {}
+    }
+}

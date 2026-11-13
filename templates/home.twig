@@ -1,0 +1,12 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('home') }}</h1>
+{% if user.role != 'reader' %}<a class="button" href="{{ url('/journals/new') }}">{{ t('new_journal') }}</a>{% endif %}
+<p>{{ t('recent') }}</p>
+<table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('status') }}</th><th>{{ t('kind') }}</th></tr></thead>
+<tbody>
+{% for journal in journals %}
+<tr><td>{{ journal.entry_date }}</td><td><a href="{{ url('/journals/' ~ journal.id) }}">{{ journal.description }}</a></td><td>{{ t(journal.status) }}</td><td>{{ t('kind.' ~ journal.kind) }}</td></tr>
+{% else %}<tr><td colspan="4">{{ t('no_journals') }}</td></tr>{% endfor %}
+</tbody></table>
+{% endblock %}

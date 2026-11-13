@@ -1,0 +1,6 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('error') }}</h1>
+<p role="alert">{{ error }}</p>
+<a href="{{ url('/') }}">{{ t('back') }}</a>
+{% endblock %}
