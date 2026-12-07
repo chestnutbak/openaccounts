@@ -41,4 +41,32 @@ final class GitHubReleaseTest extends TestCase
         $this->expectException(\RuntimeException::class);
         $verify->invoke(null, 1970, 4096, 1971, false, false);
     }
+
+    public function testCopiesUnknownLengthAndRejectsOversizedResponse(): void
+    {
+        $copy = new \ReflectionMethod(GitHubRelease::class, 'copyBody');
+        $pair = stream_socket_pair(STREAM_PF_INET, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $oversized = stream_socket_pair(STREAM_PF_INET, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $output = fopen('php://temp', 'w+b');
+        self::assertIsArray($pair);
+        self::assertIsArray($oversized);
+        self::assertIsResource($output);
+        try {
+            fwrite($pair[1], 'abcdef');
+            stream_socket_shutdown($pair[1], STREAM_SHUT_WR);
+            $copy->invoke(null, $pair[0], $output, 6, null);
+            rewind($output);
+            self::assertSame('abcdef', stream_get_contents($output));
+            fwrite($oversized[1], 'abcdef');
+            stream_socket_shutdown($oversized[1], STREAM_SHUT_WR);
+            $this->expectException(\RuntimeException::class);
+            $copy->invoke(null, $oversized[0], $output, 5, null);
+        } finally {
+            fclose($pair[0]);
+            fclose($pair[1]);
+            fclose($oversized[0]);
+            fclose($oversized[1]);
+            fclose($output);
+        }
+    }
 }

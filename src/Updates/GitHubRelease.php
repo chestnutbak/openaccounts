@@ -130,10 +130,7 @@ final class GitHubRelease
                             $length = (int) $lengthMatch[1];
                         }
                     }
-                    $copied = stream_copy_to_stream($input, $output, $limit + 1);
-                    $tail = $length !== null || feof($input) ? '' : fread($input, 1);
-                    $downloadState = stream_get_meta_data($input);
-                    self::verifyTransfer($copied, $limit, $length, $tail === '' && feof($input), $downloadState['timed_out']);
+                    self::copyBody($input, $output, $limit, $length);
                     return;
                 } finally {
                     fclose($input);
@@ -143,6 +140,48 @@ final class GitHubRelease
         } finally {
             fclose($output);
         }
+    }
+
+    /** @param resource $input
+     * @param resource $output
+     */
+    private static function copyBody($input, $output, int $limit, ?int $length): void
+    {
+        $copied = 0;
+        $idle = 0;
+        while ($length === null || $copied < $length) {
+            $count = stream_copy_to_stream($input, $output, $limit + 1 - $copied);
+            if ($count === false) {
+                throw new \RuntimeException('Cannot write the complete release download.');
+            }
+            $copied += $count;
+            $state = stream_get_meta_data($input);
+            if ($copied > $limit || ($length !== null && $copied > $length) || $state['timed_out']) {
+                throw new \RuntimeException('Release download failed or exceeded its size limit.');
+            }
+            if (feof($input)) {
+                break;
+            }
+            if ($count !== 0) {
+                $idle = 0;
+                continue;
+            }
+            $byte = fread($input, 1);
+            if ($byte === false || ($byte !== '' && fwrite($output, $byte) !== 1)) {
+                throw new \RuntimeException('Cannot read the complete release download.');
+            }
+            if ($byte !== '') {
+                ++$copied;
+                if ($copied > $limit || ($length !== null && $copied > $length)) {
+                    throw new \RuntimeException('Release download exceeded its size limit.');
+                }
+                $idle = 0;
+            } elseif (!feof($input) && ++$idle >= 8) {
+                throw new \RuntimeException('Release download stalled before completion.');
+            }
+        }
+        $state = stream_get_meta_data($input);
+        self::verifyTransfer($copied, $limit, $length, feof($input), $state['timed_out']);
     }
 
     private static function verifyTransfer(int|false $copied, int $limit, ?int $length, bool $eof, bool $timedOut): void
