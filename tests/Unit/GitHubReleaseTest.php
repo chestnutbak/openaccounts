@@ -45,8 +45,9 @@ final class GitHubReleaseTest extends TestCase
     public function testCopiesUnknownLengthAndRejectsOversizedResponse(): void
     {
         $copy = new \ReflectionMethod(GitHubRelease::class, 'copyBody');
-        $pair = stream_socket_pair(STREAM_PF_INET, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
-        $oversized = stream_socket_pair(STREAM_PF_INET, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $domain = PHP_OS_FAMILY === 'Windows' ? STREAM_PF_INET : STREAM_PF_UNIX;
+        $pair = stream_socket_pair($domain, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        $oversized = stream_socket_pair($domain, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
         $output = fopen('php://temp', 'w+b');
         self::assertIsArray($pair);
         self::assertIsArray($oversized);
