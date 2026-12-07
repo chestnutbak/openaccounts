@@ -12,6 +12,7 @@ use OpenAccounts\Http\Application;
 use OpenAccounts\Infrastructure\Config;
 use OpenAccounts\Infrastructure\Database;
 use OpenAccounts\Installation\Installer;
+use OpenAccounts\Updates\Migrations;
 use PDO;
 use PHPUnit\Framework\TestCase;
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -269,7 +270,7 @@ final class LedgerTest extends TestCase
         $config = new Config([
             'dsn' => getenv('OA_TEST_DSN'), 'db_user' => getenv('OA_TEST_USER') ?: 'root', 'db_password' => getenv('OA_TEST_PASSWORD') ?: '',
             'setup_token' => str_repeat('a', 64), 'storage' => dirname(__DIR__, 2).'/storage/test',
-            'base_path' => $base, 'production' => false, 'rewrite' => $rewrite,
+            'base_path' => $base, 'production' => false, 'rewrite' => $rewrite, 'updates_enabled' => false,
         ], dirname(__DIR__, 2));
         return new Application($this->db, $config);
     }
@@ -277,7 +278,7 @@ final class LedgerTest extends TestCase
     public function testHttpScreensRenderAndReaderCannotMutate(): void
     {
         $app = $this->application();
-        foreach (['/', '/accounts', '/journals/new', '/fx', '/rates', '/periods', '/settings', '/users', '/audit', '/reports', '/login'] as $path) {
+        foreach (['/', '/accounts', '/journals/new', '/fx', '/rates', '/admin', '/admin/updates', '/periods', '/settings', '/users', '/audit', '/reports', '/login'] as $path) {
             $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost'.$path);
             $response = $app->handle($request, new Response());
             self::assertSame(200, $response->getStatusCode(), $path.': '.(string) $response->getBody());
@@ -300,6 +301,103 @@ final class LedgerTest extends TestCase
         self::assertSame('/books/index.php?route=%2Faccounts', $app->url('/accounts'));
         $request = (new ServerRequestFactory())->createServerRequest('POST', 'http://localhost/books/index.php')->withQueryParams(['route' => '/accounts'])->withParsedBody(['csrf' => 'wrong']);
         self::assertSame(400, $app->handle($request, new Response())->getStatusCode());
+    }
+
+    public function testAdministrationNavigationRespectsRolesAndKeepsAuditAccessible(): void
+    {
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/admin'), new Response());
+        $html = (string) $response->getBody();
+        self::assertSame(200, $response->getStatusCode());
+        foreach (['/settings', '/users', '/periods', '/audit', '/admin/updates'] as $path) {
+            self::assertStringContainsString('href="'.$path.'"', $html);
+        }
+        self::assertStringContainsString('aria-hidden="true"', $html);
+        self::assertStringContainsString('bi-gear', $html);
+        $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/settings'), new Response());
+        self::assertStringContainsString('href="/settings" aria-current="page"', (string) $response->getBody());
+
+        foreach (['reader', 'accountant'] as $role) {
+            $user = $this->ledger->addUser(1, ucfirst($role), $role.'@example.test', 'fixture-password-only', $role);
+            $_SESSION['user'] = $user;
+            $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/'), new Response());
+            $html = (string) $response->getBody();
+            self::assertStringNotContainsString('href="/admin"', $html);
+            self::assertStringContainsString('href="/audit"', $html);
+            foreach (['/admin', '/admin/updates', '/admin/updates/check', '/settings', '/users', '/periods'] as $path) {
+                self::assertSame(403, $app->handle($factory->createServerRequest('GET', 'http://localhost'.$path), new Response())->getStatusCode());
+            }
+            self::assertSame(200, $app->handle($factory->createServerRequest('GET', 'http://localhost/audit'), new Response())->getStatusCode());
+            $_SESSION['user'] = 1;
+        }
+    }
+
+    public function testAdministrationLinksWorkWithoutRewriteInSubdirectory(): void
+    {
+        $app = $this->application(false, '/books');
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/books/index.php')->withQueryParams(['route' => '/admin']);
+        $response = $app->handle($request, new Response());
+        self::assertSame(200, $response->getStatusCode());
+        $html = (string) $response->getBody();
+        self::assertStringContainsString('href="/books/index.php?route=%2Fsettings"', $html);
+        self::assertStringContainsString('href="/books/index.php?route=%2Fusers"', $html);
+        self::assertStringContainsString('href="/books/index.php?route=%2Fperiods"', $html);
+        self::assertStringContainsString('href="/books/index.php?route=%2Faudit"', $html);
+    }
+
+    public function testReleaseNoticeIsVisibleOnlyToAdministrators(): void
+    {
+        $storage = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-update-ui-'.bin2hex(random_bytes(12));
+        if (!mkdir($storage, 0700)) {
+            self::fail('Cannot create isolated test storage.');
+        }
+        try {
+            file_put_contents($storage.'/release-check.json', json_encode(['latest' => '9999-12-31.2', 'checked_at' => time()], JSON_THROW_ON_ERROR));
+            $config = new Config([
+                'dsn' => getenv('OA_TEST_DSN'), 'db_user' => getenv('OA_TEST_USER') ?: 'root', 'db_password' => getenv('OA_TEST_PASSWORD') ?: '',
+                'setup_token' => str_repeat('a', 64), 'storage' => $storage,
+                'base_path' => '', 'production' => false, 'rewrite' => true,
+            ], dirname(__DIR__, 2));
+            $app = new Application($this->db, $config);
+            $factory = new ServerRequestFactory();
+            $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/'), new Response());
+            self::assertStringContainsString('New release available', (string) $response->getBody());
+            self::assertStringContainsString('9999-12-31.2', (string) $response->getBody());
+            $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/admin/updates'), new Response());
+            $version = trim((string) file_get_contents(dirname(__DIR__, 2).'/VERSION'));
+            if ($version === 'development') {
+                self::assertStringContainsString('This installation has no release version', (string) $response->getBody());
+                self::assertStringNotContainsString('name="confirm"', (string) $response->getBody());
+            } else {
+                self::assertStringContainsString('name="confirm"', (string) $response->getBody());
+                self::assertStringContainsString('name="tag" value="9999-12-31.2"', (string) $response->getBody());
+            }
+            $reader = $this->ledger->addUser(1, 'Reader', 'reader@example.test', 'fixture-reader-only', 'reader');
+            $_SESSION['user'] = $reader;
+            $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/'), new Response());
+            self::assertStringNotContainsString('New release available', (string) $response->getBody());
+        } finally {
+            foreach (['release-check.json', 'release-check.lock'] as $name) {
+                if (is_file($storage.'/'.$name)) {
+                    unlink($storage.'/'.$name);
+                }
+            }
+            rmdir($storage);
+        }
+    }
+
+    public function testUpdateInstallationRequiresAdministratorAndCsrf(): void
+    {
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $makeRequest = static fn (string $csrf) => $factory->createServerRequest('POST', 'http://localhost/admin/updates/install')->withParsedBody(['csrf' => $csrf, 'confirm' => '1', 'tag' => '2026-12-07']);
+        self::assertSame(400, $app->handle($makeRequest('invalid'), new Response())->getStatusCode());
+        $accountant = $this->ledger->addUser(1, 'Accountant', 'accountant-update@example.test', 'fixture-password-only', 'accountant');
+        $_SESSION['user'] = $accountant;
+        self::assertSame(403, $app->handle($makeRequest($_SESSION['csrf']), new Response())->getStatusCode());
+        $_SESSION['user'] = 1;
+        self::assertSame(400, $app->handle($makeRequest($_SESSION['csrf']), new Response())->getStatusCode());
     }
 
     public function testPostingWaitsForCompanyLockAndSeesNewPeriodLock(): void
@@ -345,5 +443,79 @@ final class LedgerTest extends TestCase
         self::assertFalse($this->installer->installed());
         $this->installer->install($this->setupInput());
         self::assertTrue($this->installer->installed());
+    }
+
+    public function testMigrationsApplyInOrderAndRejectMissingSteps(): void
+    {
+        $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-migration-'.bin2hex(random_bytes(12));
+        if (!mkdir($directory, 0700) || !mkdir($directory.'/migrations', 0700)) {
+            self::fail('Cannot create migration fixture directory.');
+        }
+        try {
+            file_put_contents($directory.'/schema-version', "3\n");
+            file_put_contents($directory.'/migrations/002_add_marker.php', <<<'PHP'
+                <?php
+                return static function (PDO $db): void {
+                    $db->exec('ALTER TABLE company ADD COLUMN migration_marker INT NOT NULL DEFAULT 0');
+                };
+                PHP);
+            try {
+                Migrations::run($this->db, $directory);
+                self::fail('Missing migration must be rejected before applying any steps.');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('missing migration 3', $e->getMessage());
+            }
+            self::assertSame(1, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            file_put_contents($directory.'/migrations/003_set_marker.php', <<<'PHP'
+                <?php
+                return static function (PDO $db): void {
+                    $db->exec('UPDATE company SET migration_marker = 42 WHERE id = 1');
+                };
+                PHP);
+            Migrations::run($this->db, $directory);
+            self::assertSame(3, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(42, (int) $this->db->query('SELECT migration_marker FROM company WHERE id = 1')->fetchColumn());
+            Migrations::run($this->db, $directory);
+            self::assertSame(3, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        } finally {
+            foreach (['migrations/002_add_marker.php', 'migrations/003_set_marker.php', 'schema-version'] as $name) {
+                if (is_file($directory.'/'.$name)) {
+                    unlink($directory.'/'.$name);
+                }
+            }
+            rmdir($directory.'/migrations');
+            rmdir($directory);
+        }
+    }
+
+    public function testFailedMigrationDoesNotAdvanceSchemaVersion(): void
+    {
+        $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-migration-'.bin2hex(random_bytes(12));
+        if (!mkdir($directory, 0700) || !mkdir($directory.'/migrations', 0700)) {
+            self::fail('Cannot create migration fixture directory.');
+        }
+        try {
+            file_put_contents($directory.'/schema-version', "2\n");
+            file_put_contents($directory.'/migrations/002_failure.php', <<<'PHP'
+                <?php
+                return static function (PDO $db): void {
+                    $db->exec('ALTER TABLE company ADD COLUMN partial_marker INT NULL');
+                    throw new RuntimeException('fixture failure after DDL');
+                };
+                PHP);
+            try {
+                Migrations::run($this->db, $directory);
+                self::fail('Failing migration must report an error.');
+            } catch (\RuntimeException $e) {
+                self::assertSame('fixture failure after DDL', $e->getMessage());
+            }
+            self::assertSame(1, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(1, (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'partial_marker'")->fetchColumn());
+        } finally {
+            unlink($directory.'/migrations/002_failure.php');
+            unlink($directory.'/schema-version');
+            rmdir($directory.'/migrations');
+            rmdir($directory);
+        }
     }
 }

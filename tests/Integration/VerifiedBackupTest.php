@@ -1,0 +1,162 @@
+<?php
+
+declare(strict_types=1);
+
+namespace OpenAccounts\Tests\Integration;
+
+use OpenAccounts\Infrastructure\Database;
+use OpenAccounts\Installation\Installer;
+use OpenAccounts\Updates\VerifiedBackup;
+use PDO;
+use PHPUnit\Framework\TestCase;
+use ZipArchive;
+
+final class VerifiedBackupTest extends TestCase
+{
+    private PDO $source;
+    private PDO $restore;
+    private string $directory;
+    private ?string $archive = null;
+
+    protected function setUp(): void
+    {
+        $dsn = getenv('OA_TEST_DSN');
+        $restoreDsn = getenv('OA_TEST_RESTORE_DSN');
+        if ($dsn === false || $dsn === '' || $restoreDsn === false || $restoreDsn === '') {
+            self::markTestSkipped('Set OA_TEST_DSN and OA_TEST_RESTORE_DSN to separate disposable databases.');
+        }
+        $this->source = Database::connect($dsn, getenv('OA_TEST_USER') ?: 'root', getenv('OA_TEST_PASSWORD') ?: '');
+        $this->restore = Database::connect($restoreDsn, getenv('OA_TEST_USER') ?: 'root', getenv('OA_TEST_PASSWORD') ?: '');
+        foreach ([$this->source, $this->restore] as $db) {
+            if (!preg_match('/^oa_test_[a-z0-9_]+$/D', (string) $db->query('SELECT DATABASE()')->fetchColumn())) {
+                self::fail('Backup tests require dedicated oa_test_ databases.');
+            }
+        }
+        if ((int) $this->restore->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn() !== 0) {
+            self::fail('The dedicated restore-test database must be empty.');
+        }
+        $this->source->exec('SET FOREIGN_KEY_CHECKS = 0');
+        foreach (['audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
+            $this->source->exec('DROP TABLE IF EXISTS '.$table);
+        }
+        $this->source->exec('SET FOREIGN_KEY_CHECKS = 1');
+        $installer = new Installer($this->source, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
+        $installer->install(['token' => str_repeat('a', 64), 'company' => 'Backup fixture', 'currency' => 'USD', 'email' => 'admin@example.test', 'password' => 'fixture-password-only', 'locale' => 'en', 'timezone' => 'UTC', 'fiscal_start' => '01-01']);
+        $this->directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-backup-'.bin2hex(random_bytes(12));
+        if (!mkdir($this->directory, 0700) || !mkdir($this->directory.'/app', 0700) || !mkdir($this->directory.'/app/config', 0700) || !mkdir($this->directory.'/storage', 0700)) {
+            self::fail('Cannot create backup fixture directories.');
+        }
+        file_put_contents($this->directory.'/app/VERSION', '2026-01-01');
+        file_put_contents($this->directory.'/app/config/local.php', 'private configuration fixture');
+    }
+
+    protected function tearDown(): void
+    {
+        if ($this->archive !== null && is_file($this->archive)) {
+            unlink($this->archive);
+        }
+        if (is_dir($this->directory.'/storage/backups')) {
+            rmdir($this->directory.'/storage/backups');
+        }
+        unlink($this->directory.'/app/config/local.php');
+        unlink($this->directory.'/app/VERSION');
+        rmdir($this->directory.'/app/config');
+        rmdir($this->directory.'/app');
+        rmdir($this->directory.'/storage');
+        rmdir($this->directory);
+    }
+
+    public function testBackupRestoresAllTablesAndPreservesPrivateFiles(): void
+    {
+        $this->archive = VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage');
+        $zip = new ZipArchive();
+        self::assertTrue($zip->open($this->archive) === true);
+        self::assertSame('private configuration fixture', $zip->getFromName('files/config/local.php'));
+        self::assertNotFalse($zip->getFromName('database.jsonl'));
+        $zip->close();
+        self::assertSame('Backup fixture', $this->source->query('SELECT name FROM company')->fetchColumn());
+        self::assertSame(0, (int) $this->restore->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn());
+    }
+
+    public function testOccupiedRestoreDatabaseIsNeverModified(): void
+    {
+        $this->restore->exec('CREATE TABLE backup_test_sentinel (id INT PRIMARY KEY) ENGINE=InnoDB');
+        try {
+            VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage');
+            self::fail('Occupied restore database must be rejected.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('must be empty', $e->getMessage());
+            self::assertSame(1, (int) $this->restore->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'backup_test_sentinel'")->fetchColumn());
+        } finally {
+            $this->restore->exec('DROP TABLE backup_test_sentinel');
+        }
+    }
+
+    public function testCandidateMigrationsRunOnRestoredCopyBeforeProduction(): void
+    {
+        mkdir($this->directory.'/migration', 0700);
+        mkdir($this->directory.'/migration/migrations', 0700);
+        file_put_contents($this->directory.'/migration/schema-version', "2\n");
+        file_put_contents($this->directory.'/migration/migrations/002_test.php', <<<'PHP'
+            <?php
+            return static function (PDO $db): void {
+                $db->exec('CREATE TABLE migration_test (id INT PRIMARY KEY) ENGINE=InnoDB');
+            };
+            PHP);
+        try {
+            $this->archive = VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage', $this->directory.'/migration');
+            self::assertSame(1, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(0, (int) $this->restore->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn());
+        } finally {
+            unlink($this->directory.'/migration/migrations/002_test.php');
+            unlink($this->directory.'/migration/schema-version');
+            rmdir($this->directory.'/migration/migrations');
+            rmdir($this->directory.'/migration');
+        }
+    }
+
+    public function testSourceCannotAlsoBeTheRestoreDatabase(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        VerifiedBackup::create($this->source, $this->source, $this->directory.'/app', $this->directory.'/storage');
+    }
+
+    public function testFailedMigrationRehearsalDoesNotAlterSource(): void
+    {
+        mkdir($this->directory.'/migration', 0700);
+        mkdir($this->directory.'/migration/migrations', 0700);
+        file_put_contents($this->directory.'/migration/schema-version', "2\n");
+        file_put_contents($this->directory.'/migration/migrations/002_test.php', <<<'PHP'
+            <?php
+            return static function (PDO $db): void {
+                $db->exec('CREATE TABLE migration_test (id INT PRIMARY KEY) ENGINE=InnoDB');
+                throw new RuntimeException('Fixture migration failed.');
+            };
+            PHP);
+        try {
+            VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage', $this->directory.'/migration');
+            self::fail('Failed migration rehearsal was accepted.');
+        } catch (\RuntimeException $e) {
+            self::assertSame('Fixture migration failed.', $e->getMessage());
+            self::assertSame(1, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame('Backup fixture', $this->source->query('SELECT name FROM company')->fetchColumn());
+            self::assertSame(1, (int) $this->restore->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'migration_test'")->fetchColumn());
+        } finally {
+            $this->restore->exec('SET FOREIGN_KEY_CHECKS = 0');
+            foreach ($this->restore->query('SHOW TABLES')->fetchAll(PDO::FETCH_COLUMN) as $table) {
+                if (!is_string($table) || !preg_match('/^[a-z_]+$/D', $table)) {
+                    self::fail('Unexpected restore-test table name.');
+                }
+                $this->restore->exec('DROP TABLE `'.$table.'`');
+            }
+            $this->restore->exec('SET FOREIGN_KEY_CHECKS = 1');
+            foreach (glob($this->directory.'/storage/backups/*.zip') ?: [] as $backup) {
+                unlink($backup);
+            }
+            unlink($this->directory.'/migration/migrations/002_test.php');
+            unlink($this->directory.'/migration/schema-version');
+            rmdir($this->directory.'/migration/migrations');
+            rmdir($this->directory.'/migration');
+        }
+    }
+}

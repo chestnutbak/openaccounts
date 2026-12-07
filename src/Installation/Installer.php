@@ -7,6 +7,7 @@ namespace OpenAccounts\Installation;
 use OpenAccounts\Accounting\AccountingError;
 use OpenAccounts\Accounting\Amounts;
 use OpenAccounts\Infrastructure\Database;
+use OpenAccounts\Updates\Migrations;
 use PDO;
 
 final class Installer
@@ -23,7 +24,7 @@ final class Installer
             return false;
         }
         $version = $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
-        if ($version !== false && (int) $version !== 1) {
+        if ($version !== false && (int) $version !== Migrations::target(dirname(dirname($this->schemaFile)))) {
             throw new \RuntimeException('Unsupported schema version. Restore matching application files or follow an explicit upgrade procedure.');
         }
         return $version !== false;
@@ -102,6 +103,7 @@ final class Installer
                 Database::audit($this->db, $actor, 'installation.completed', ['currency' => $currency]);
                 $this->db->exec('INSERT INTO installation (id, schema_version) VALUES (1, 1)');
             });
+            Migrations::run($this->db, dirname(dirname($this->schemaFile)));
         } finally {
             $this->db->prepare('SELECT RELEASE_LOCK(?)')->execute([$lock]);
         }

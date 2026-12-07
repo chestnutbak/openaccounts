@@ -1,0 +1,30 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('updates') }}</h1>
+{% if updates %}
+<p>{{ t('update_installed') }}: <strong>{{ updates.installed }}</strong></p>
+{% if updates.error %}
+<p role="alert">{{ t('update_check_error') }}</p>
+{% elseif updates.latest %}
+<p>{{ t('update_latest') }}: <strong>{{ updates.latest }}</strong></p>
+{% if updates.installed == 'development' %}
+<p>{{ t('update_development_explanation') }}</p>
+{% elseif not updates.available %}
+<p>{{ t('update_current') }}</p>
+{% endif %}
+<p><a href="https://github.com/chestnutbak/openaccounts/releases/tag/{{ updates.latest }}">{{ t('update_release') }}</a></p>
+{% else %}
+<p>{{ t('update_no_releases') }}</p>
+{% endif %}
+<form method="post" action="{{ url('/admin/updates/check') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t('update_check_now') }}</button></form>
+{% if updates.available and updates.installed != 'development' %}
+<form method="post" action="{{ url('/admin/updates/install') }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="tag" value="{{ updates.latest }}">
+    <p>{{ t('update_install_warning') }}</p>
+    <label><input type="checkbox" name="confirm" value="1" required> {{ t('update_install_confirm') }}</label>
+    <button>{{ t('update_install') }}</button>
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

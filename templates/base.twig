@@ -1,4 +1,5 @@
 <!doctype html>
+{% import 'icons.twig' as icons %}
 <html lang="en" dir="{{ direction }}">
 <head>
     <meta charset="utf-8">
@@ -8,26 +9,52 @@
 </head>
 <body>
 <header>
-    <a class="brand" href="{{ url('/') }}">{{ t('app') }}</a>
+    <a class="brand" href="{{ url('/') }}">{{ icons.icon('journal-check') }} <span>{{ t('app') }}</span></a>
     {% if user %}
     <nav aria-label="{{ t('app') }}">
-        {% for path, key in {'/':'home','/accounts':'accounts','/reports':'reports','/rates':'rates','/fx':'fx','/audit':'audit'} %}
-        <a href="{{ url(path) }}">{{ t(key) }}</a>
+        {% for item in [
+            {path: '/', key: 'home', icon: 'journal-text'},
+            {path: '/accounts', key: 'accounts', icon: 'grid'},
+            {path: '/reports', key: 'reports', icon: 'bar-chart-line'},
+            {path: '/rates', key: 'rates', icon: 'currency-exchange'},
+            {path: '/fx', key: 'fx', icon: 'arrow-left-right'}
+        ] %}
+        {% set active = current_path == item.path or (item.path == '/' and current_path starts with '/journals/') %}
+        <a href="{{ url(item.path) }}"{% if active %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
         {% endfor %}
         {% if user.role == 'admin' %}
-        {% for path, key in {'/periods':'periods','/settings':'settings','/users':'users'} %}
-        <a href="{{ url(path) }}">{{ t(key) }}</a>
-        {% endfor %}
+        <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
+        {% else %}
+        <a href="{{ url('/audit') }}"{% if current_path == '/audit' %} aria-current="page"{% endif %}>{{ icons.icon('shield-check') }} <span>{{ t('audit') }}</span></a>
         {% endif %}
     </nav>
-    <form method="post" action="{{ url('/logout') }}">
+    <form class="logout" method="post" action="{{ url('/logout') }}">
         <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button>{{ t('logout') }}</button>
+        <button>{{ icons.icon('box-arrow-right') }} <span>{{ t('logout') }}</span></button>
     </form>
     {% endif %}
 </header>
 <main>
-    {% if company.name is defined %}<p>{{ company.name }} &middot; {{ company.base_currency }}</p>{% endif %}
+    {% if company.name is defined %}<p class="company-context">{{ icons.icon('building') }} {{ company.name }} &middot; {{ company.base_currency }}</p>{% endif %}
+    {% if updates and updates.available %}
+    <aside class="update-notice" role="status">{{ icons.icon('arrow-down-circle') }} <span>{{ t('update_available') }}: {{ updates.latest }}{% if updates.installed == 'development' %} ({{ t('update_development') }}){% endif %}</span> <a href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a></aside>
+    {% elseif updates and updates.error %}
+    <aside class="update-notice update-notice-error" role="status">{{ icons.icon('exclamation-triangle') }} <span>{{ t('update_check_error') }}</span> <a href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a></aside>
+    {% endif %}
+    {% if user and user.role == 'admin' and current_path in ['/admin', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %}
+    <nav class="admin-nav" aria-label="{{ t('admin') }}">
+        {% for item in [
+            {path: '/admin', key: 'admin_overview'},
+            {path: '/settings', key: 'settings'},
+            {path: '/users', key: 'users'},
+            {path: '/periods', key: 'periods'},
+            {path: '/audit', key: 'audit'},
+            {path: '/admin/updates', key: 'updates'}
+        ] %}
+        <a href="{{ url(item.path) }}"{% if current_path == item.path %} aria-current="page"{% endif %}>{{ t(item.key) }}</a>
+        {% endfor %}
+    </nav>
+    {% endif %}
     {% block content %}{% endblock %}
 </main>
 <footer>{{ t('international_notice') }}</footer>

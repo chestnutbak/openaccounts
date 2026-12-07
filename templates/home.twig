@@ -1,7 +1,8 @@
 {% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
 {% block content %}
 <h1>{{ t('home') }}</h1>
-{% if user.role != 'reader' %}<a class="button" href="{{ url('/journals/new') }}">{{ t('new_journal') }}</a>{% endif %}
+{% if user.role != 'reader' %}<a class="button" href="{{ url('/journals/new') }}">{{ icons.icon('plus-lg') }} {{ t('new_journal') }}</a>{% endif %}
 <p>{{ t('recent') }}</p>
 <table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('status') }}</th><th>{{ t('kind') }}</th></tr></thead>
 <tbody>

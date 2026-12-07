@@ -1,0 +1,24 @@
+{% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
+{% block content %}
+<div class="page-heading">
+    <p class="eyebrow">{{ t('admin') }}</p>
+    <h1>{{ t('admin_title') }}</h1>
+    <p>{{ t('admin_intro') }}</p>
+</div>
+<div class="admin-grid">
+    {% for item in [
+        {path: '/settings', key: 'settings', description: 'admin_settings_description', icon: 'sliders'},
+        {path: '/users', key: 'users', description: 'admin_users_description', icon: 'people'},
+        {path: '/periods', key: 'periods', description: 'admin_periods_description', icon: 'calendar-check'},
+        {path: '/audit', key: 'audit', description: 'admin_audit_description', icon: 'shield-check'},
+        {path: '/admin/updates', key: 'updates', description: 'admin_updates_description', icon: 'arrow-down-circle'}
+    ] %}
+    <a class="admin-card" href="{{ url(item.path) }}">
+        <span class="admin-card-icon">{{ icons.icon(item.icon) }}</span>
+        <span class="admin-card-copy"><strong>{{ t(item.key) }}</strong><span>{{ t(item.description) }}</span></span>
+        {{ icons.icon('arrow-right') }}
+    </a>
+    {% endfor %}
+</div>
+{% endblock %}

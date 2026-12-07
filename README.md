@@ -15,13 +15,18 @@ or certified accounting/tax software for any jurisdiction.
 - Trial balance, general ledger, income statement, balance sheet, and CSV export.
 - English UI catalog, locale-aware decimal display/input, and RTL layout hooks.
 - Guarded browser installation and optional CLI setup.
+- Administration hub for company settings, users, accounting periods, and audit
+  history. Audit history remains available to non-admin users.
+- Administrator-facing GitHub release checks and guarded UI updates with
+  backup verification and versioned migrations.
 
 Invoicing, bills, payment matching, banking integrations, payroll, tax returns,
 and jurisdiction rule packs are not included.
 
 ## Requirements and setup
 
-PHP 8.3-8.5 with PDO MySQL, mbstring, intl, and session support.
+PHP 8.3-8.5 with PDO MySQL, mbstring, intl, and session support. UI updates
+also require PHP's zip extension and HTTPS stream access.
 MySQL 8.0.16+ or MariaDB 10.11+, with InnoDB, foreign keys, and strict decimal
 handling. A dedicated database and writable private storage are required.
 
@@ -46,7 +51,7 @@ php -S 127.0.0.1:8080 -t public public/router.php
 Visit `/install`. Application code and storage must remain outside the document
 root even in development.
 
-## Validation and release packaging
+## Validation and releases
 
 ```text
 composer test -- --testsuite unit
@@ -55,8 +60,10 @@ composer format:check
 ```
 
 Integration tests require `OA_TEST_DSN`, `OA_TEST_USER`, and `OA_TEST_PASSWORD`.
-They deliberately reset named application tables in a **dedicated disposable
-database whose name starts with `oa_test_`**. Never point them at live data.
+Backup tests also require `OA_TEST_RESTORE_DSN`, pointing to a separate, empty
+database accessible with the same test credentials. Both must be **dedicated
+disposable databases whose names start with `oa_test_`**. The tests reset
+application tables and restore backup data there. Never point them at live data.
 
 ```text
 composer test
@@ -66,19 +73,15 @@ CI runs real MySQL and MariaDB integration fixtures. Locally, configure each
 database family and run the same suite. Database tests skip with an explicit
 reason if no test DSN is supplied; a skipped run is not database verification.
 
-Set `COMPOSER_PHAR` to a local Composer PHAR, then run:
-
-```text
-composer package
-```
-
-The result is `dist/openaccounts.zip`, containing production dependencies and
-source, but no private configuration, storage, or development dependencies.
-Packaging requires PHP's zip extension and Composer **on the build machine
-only**. The uploaded application requires neither Node.js nor Composer.
+Date-tagged GitHub releases publish the generated source archive, a
+`release-dependencies.zip` containing production Composer dependencies, and
+`SHA256SUMS`. See [hosting and installation](docs/hosting.md) for the release
+contract and the current update limitations.
 
 ## License
 
 GPL-3.0-only; see [LICENSE](LICENSE). Dependencies retain their own licenses.
+The interface uses [Bootstrap Icons](https://icons.getbootstrap.com/), distributed
+under the MIT license; its license is included with the Composer dependency.
 Use original code and assets; QuickBooks is a product reference, not a source of
 code, branding, or copied interface assets.

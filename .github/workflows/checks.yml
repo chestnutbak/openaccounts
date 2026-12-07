@@ -31,8 +31,10 @@ jobs:
       - run: composer validate --strict
       - run: composer format:check
       - run: composer analyse
+      - run: php -r '$db = new PDO("mysql:host=127.0.0.1;port=3306;dbname=oa_test_ci;charset=utf8mb4", "root", "test-only"); $db->exec("CREATE DATABASE oa_test_restore_ci CHARACTER SET utf8mb4");'
       - run: composer test
         env:
           OA_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=oa_test_ci;charset=utf8mb4
           OA_TEST_USER: root
           OA_TEST_PASSWORD: test-only
+          OA_TEST_RESTORE_DSN: mysql:host=127.0.0.1;port=3306;dbname=oa_test_restore_ci;charset=utf8mb4

@@ -8,7 +8,10 @@ use OpenAccounts\Accounting\AccountingError;
 use OpenAccounts\Accounting\Ledger;
 use OpenAccounts\Accounting\Reports;
 use OpenAccounts\Infrastructure\Config;
+use OpenAccounts\Infrastructure\Database;
 use OpenAccounts\Installation\Installer;
+use OpenAccounts\Updates\ReleaseChecker;
+use OpenAccounts\Updates\Updater;
 use PDO;
 use Psr\Http\Message\ResponseInterface as Response;
 use Psr\Http\Message\ServerRequestInterface as Request;
@@ -25,19 +28,25 @@ final class Application
     private Installer $installer;
     private Environment $twig;
     private Locale $locale;
+    private string $currentPath = '/';
+    /** @var ?array{installed: string, latest: ?string, available: bool, error: bool} */
+    private ?array $updateStatus = null;
     /** @var array<string, mixed> */
     private array $company = [];
     /** @var ?array{id: int, name: string, email: string, role: string} */
     private ?array $user = null;
 
-    public function __construct(private PDO $db, private Config $config)
+    /** @param resource|null $maintenanceLock */
+    public function __construct(private PDO $db, private Config $config, private $maintenanceLock = null)
     {
         $this->ledger = new Ledger($db);
         $this->reports = new Reports($db);
         $this->auth = new Auth($db);
         $this->installer = new Installer($db, $config->root.'/database/migrations/001_initial.sql', $config->string('setup_token'));
         $this->locale = new Locale('en');
-        $this->twig = new Environment(new FilesystemLoader($config->root.'/templates'), ['autoescape' => 'html', 'strict_variables' => true]);
+        $loader = new FilesystemLoader($config->root.'/templates');
+        $loader->addPath($config->root.'/vendor/twbs/bootstrap-icons/icons', 'icons');
+        $this->twig = new Environment($loader, ['autoescape' => 'html', 'strict_variables' => true]);
         $catalog = require $config->root.'/translations/en.php';
         $this->twig->addFunction(new TwigFunction('t', static function (string $key) use ($catalog): string {
             if (!isset($catalog[$key])) {
@@ -66,12 +75,46 @@ final class Application
     private function view(Response $response, string $template, array $data = [], int $status = 200): Response
     {
         $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
+        if ($this->user !== null && $this->user['role'] === 'admin' && ($this->config->values['updates_enabled'] ?? true) === true && $this->updateStatus === null) {
+            $this->updateStatus = $this->checkUpdates();
+        }
         $response->getBody()->write($this->twig->render($template.'.twig', $data + [
             'user' => $this->user, 'company' => $this->company, 'csrf' => $_SESSION['csrf'],
-            'request_key' => bin2hex(random_bytes(32)), 'direction' => $this->locale->direction(),
+            'request_key' => bin2hex(random_bytes(32)), 'direction' => $this->locale->direction(), 'current_path' => $this->currentPath,
             'separator' => $this->locale->separator(), 'today' => (new \DateTimeImmutable('now', new \DateTimeZone($this->company['timezone'] ?? 'UTC')))->format('Y-m-d'),
+            'updates' => $this->updateStatus,
         ]));
         return $response->withStatus($status)->withHeader('Content-Type', 'text/html; charset=utf-8');
+    }
+
+    /** @return array{installed: string, latest: ?string, available: bool, error: bool} */
+    private function checkUpdates(bool $force = false): array
+    {
+        $versionFile = file_get_contents($this->config->root.'/VERSION');
+        if ($versionFile === false) {
+            throw new \RuntimeException('Cannot read the installed application version.');
+        }
+        $installed = trim($versionFile);
+        if ($installed !== 'development' && ReleaseChecker::version($installed) === null) {
+            throw new \RuntimeException('Installed application version is invalid.');
+        }
+        try {
+            if (!$force && ($_SESSION['update_check_retry_after'] ?? 0) > time()) {
+                return ['installed' => $installed, 'latest' => null, 'available' => false, 'error' => true];
+            }
+            $token = $this->config->values['github_token'] ?? '';
+            if (!is_string($token)) {
+                throw new \RuntimeException('GitHub token configuration must be a string.');
+            }
+            $result = (new ReleaseChecker($this->config->string('storage'), null, $token))->check($force);
+            unset($_SESSION['update_check_retry_after']);
+            $latest = $result['latest'];
+            return ['installed' => $installed, 'latest' => $latest, 'available' => $latest !== null && ($installed === 'development' || ReleaseChecker::compare($latest, $installed) > 0), 'error' => false];
+        } catch (\RuntimeException|\JsonException|\InvalidArgumentException $e) {
+            error_log('Update check failed: '.$e->getMessage());
+            $_SESSION['update_check_retry_after'] = time() + 300;
+            return ['installed' => $installed, 'latest' => null, 'available' => false, 'error' => true];
+        }
     }
 
     private function redirect(Response $response, string $path): Response
@@ -119,6 +162,9 @@ final class Application
 
     private function dispatch(Request $request, Response $response): Response
     {
+        $this->user = null;
+        $this->company = [];
+        $this->updateStatus = null;
         $query = $request->getQueryParams();
         $path = $request->getUri()->getPath();
         $base = $this->config->string('base_path');
@@ -128,6 +174,7 @@ final class Application
         if (!$this->config->boolean('rewrite')) {
             $path = $this->text($query, 'route') ?: '/';
         }
+        $this->currentPath = $path;
         $post = $request->getMethod() === 'POST';
         $parsed = $request->getParsedBody();
         $input = is_array($parsed) ? $parsed : [];
@@ -172,8 +219,55 @@ final class Application
         if ($post && $this->user['role'] === 'reader') {
             return $this->view($response, 'error', ['error' => 'Read-only users cannot change data.'], 403);
         }
-        if (in_array($path, ['/settings', '/users', '/periods'], true) && $this->user['role'] !== 'admin') {
+        if (in_array($path, ['/admin', '/admin/updates', '/admin/updates/check', '/admin/updates/install', '/settings', '/users', '/periods'], true) && $this->user['role'] !== 'admin') {
             return $this->view($response, 'error', ['error' => 'Administrator permission is required.'], 403);
+        }
+        if ($path === '/admin') {
+            return $this->view($response, 'admin');
+        }
+        if ($path === '/admin/updates/check' && $post) {
+            $this->currentPath = '/admin/updates';
+            $this->updateStatus = $this->checkUpdates(true);
+            return $this->view($response, 'updates');
+        }
+        if ($path === '/admin/updates/install' && $post) {
+            if (($this->config->values['updates_enabled'] ?? true) !== true || $this->text($input, 'confirm') !== '1' || !is_resource($this->maintenanceLock)) {
+                throw new AccountingError('Update installation is unavailable or has not been confirmed.');
+            }
+            $tag = $this->text($input, 'tag');
+            $status = $this->checkUpdates(true);
+            if ($status['error'] || !$status['available'] || $status['installed'] === 'development' || $status['latest'] !== $tag) {
+                throw new AccountingError('A newer published release and a known installed version are required. Refresh the update page.');
+            }
+            try {
+                $dsn = $this->config->string('update_restore_dsn');
+                $user = $this->config->string('update_restore_user');
+                $password = $this->config->string('update_restore_password');
+                if ($dsn === '' || $user === '') {
+                    throw new \RuntimeException('Configure a separate empty restore-test database before updating.');
+                }
+                $token = $this->config->values['github_token'] ?? '';
+                if (!is_string($token)) {
+                    throw new \RuntimeException('GitHub token configuration must be a string.');
+                }
+                $restore = Database::connect($dsn, $user, $password);
+                if (session_status() === PHP_SESSION_ACTIVE && !session_write_close()) {
+                    throw new \RuntimeException('Cannot release the session lock.');
+                }
+                ignore_user_abort(true);
+                if (!set_time_limit(0)) {
+                    throw new \RuntimeException('Cannot extend the update execution time limit.');
+                }
+                Updater::downloadAndInstall($this->db, $restore, $this->config->root, $this->config->string('storage'), (string) ($_SERVER['DOCUMENT_ROOT'] ?? ''), $tag, $token, $actor, $this->maintenanceLock);
+                return $this->redirect($response, '/admin/updates');
+            } catch (\Throwable $e) {
+                error_log('Update failed: '.$e);
+                $response->getBody()->write('Update failed. Check the private application log. If maintenance remains active, follow the backup recovery instructions.');
+                return $response->withStatus(503)->withHeader('Content-Type', 'text/plain; charset=utf-8');
+            }
+        }
+        if ($path === '/admin/updates') {
+            return $this->view($response, 'updates');
         }
         if ($path === '/') {
             return $this->view($response, 'home', ['journals' => $this->db->query('SELECT * FROM journals ORDER BY id DESC LIMIT 100')->fetchAll()]);

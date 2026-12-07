@@ -11,4 +11,10 @@ return [
     'base_path' => '',
     'rewrite' => true,
     'production' => true,
+    // Optional read-only GitHub token when release metadata is not public.
+    'github_token' => '',
+    // A separate empty database used only to verify backups and rehearse migrations.
+    'update_restore_dsn' => '',
+    'update_restore_user' => '',
+    'update_restore_password' => '',
 ];

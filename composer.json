@@ -5,14 +5,15 @@
     "license": "GPL-3.0-only",
     "require": {
         "php": "~8.3.0 || ~8.4.0 || ~8.5.0",
+        "ext-intl": "*",
+        "ext-mbstring": "*",
         "ext-pdo": "*",
         "ext-pdo_mysql": "*",
-        "ext-mbstring": "*",
-        "ext-intl": "*",
-        "slim/slim": "^4.15",
+        "brick/money": "^0.12",
         "slim/psr7": "^1.8",
-        "twig/twig": "^3.0",
-        "brick/money": "^0.12"
+        "slim/slim": "^4.15",
+        "twbs/bootstrap-icons": "^1.13",
+        "twig/twig": "^3.0"
     },
     "require-dev": {
         "phpunit/phpunit": "^11.5",
@@ -29,8 +30,7 @@
         "test": "phpunit",
         "analyse": "phpstan analyse --memory-limit=512M",
         "format": "php-cs-fixer fix",
-        "format:check": "php-cs-fixer fix --dry-run --diff",
-        "package": "@php bin/package.php"
+        "format:check": "php-cs-fixer fix --dry-run --diff"
     },
     "config": {
         "sort-packages": true,
