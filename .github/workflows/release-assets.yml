@@ -1,7 +1,11 @@
 name: Release assets
 on:
-  release:
-    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Date-formatted tag for an existing draft release
+        required: true
+        type: string
 permissions:
   contents: write
 jobs:
@@ -10,7 +14,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.release.tag_name }}
+          ref: ${{ inputs.release_tag }}
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.3'
@@ -18,7 +22,7 @@ jobs:
           coverage: none
       - name: Validate release tag and build production dependencies
         env:
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           php -r '$t = getenv("RELEASE_TAG"); if (!preg_match("/^(\d{4})-(\d{2})-(\d{2})(?:\.([2-9]|[1-9]\d+))?$/D", $t, $m) || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) { fwrite(STDERR, "Invalid release tag\n"); exit(1); }'
           composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
@@ -26,9 +30,10 @@ jobs:
       - name: Publish checksums and dependency bundle
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
           REPOSITORY: ${{ github.repository }}
         run: |
+          test "$(gh release view "$RELEASE_TAG" --repo "$REPOSITORY" --json isDraft --jq .isDraft)" = true
           gh api "repos/$REPOSITORY/zipball/$RELEASE_TAG" > source.zip
           sha256sum source.zip release-dependencies.zip > SHA256SUMS
           gh release upload "$RELEASE_TAG" release-dependencies.zip SHA256SUMS --repo "$REPOSITORY" --clobber

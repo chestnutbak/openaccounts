@@ -74,8 +74,11 @@ by optional numeric suffixes such as `YYYY-MM-DD.2`; drafts and prereleases are
 ignored. A `development` version is not comparable to a released version.
 Release maintainers publish tags using the date format above. The release
 workflow attaches production dependencies and checksums for both those
-dependencies and GitHub's generated source archive. Never guess an installed
-version from a release date or the database schema.
+dependencies and GitHub's generated source archive. To support immutable
+releases, create and push the tag, create a draft release for it, run the
+**Release assets** workflow with that tag, verify both assets are present,
+and only then publish the draft. Never guess an installed version from a
+release date or the database schema.
 
 For UI installation, use a dated installed `VERSION`, point the web server
 directly at the application's `public` directory, and configure
