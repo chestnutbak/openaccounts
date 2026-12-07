@@ -24,8 +24,18 @@ final class Installer
             return false;
         }
         $version = $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
-        if ($version !== false && (int) $version !== Migrations::target(dirname(dirname($this->schemaFile)))) {
-            throw new \RuntimeException('Unsupported schema version. Restore matching application files or follow an explicit upgrade procedure.');
+        if ($version !== false) {
+            $target = Migrations::target(dirname(dirname($this->schemaFile)));
+            if ((int) $version === 1 && $target === 2) {
+                $tables = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('invoices', 'invoice_lines')")->fetchColumn();
+                $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'sales_enabled'")->fetchColumn();
+                if ((int) $tables === 0 && (int) $columns === 0) {
+                    return true;
+                }
+            }
+            if ((int) $version !== $target) {
+                throw new \RuntimeException('Unsupported schema version. Restore matching application files or follow an explicit upgrade procedure.');
+            }
         }
         return $version !== false;
     }
@@ -68,7 +78,7 @@ final class Installer
                 throw new AccountingError('Installation is already complete.');
             }
             $tables = $this->db->query('SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchAll(PDO::FETCH_COLUMN);
-            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events']) !== []) {
+            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines']) !== []) {
                 throw new AccountingError('Installation requires a dedicated database without unrelated tables.');
             }
             $sql = file_get_contents($this->schemaFile);

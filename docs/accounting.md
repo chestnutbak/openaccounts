@@ -27,10 +27,32 @@ Period locks and posting therefore cannot race. Periods must not overlap.
 Only administrators can lock/unlock periods; both actions are audited.
 Dates outside defined locked periods remain open.
 
-The base currency is frozen once **any** journal exists, a deliberately
+The base currency is frozen once **any** journal or invoice exists, a deliberately
 stricter safeguard than freezing only posted entries. Account category,
 currency, and parent relationships are fixed after creation in this release;
 names and active status can be edited. Accounts are not deleted.
+
+## Invoices
+
+The Sales module is enabled by default and can be disabled or re-enabled by an
+administrator under Administration > Modules. Disabling it hides invoice
+screens and prevents invoice changes and issuance; it does not delete invoices
+or change posted ledger entries. Journals remain accessible and can still be
+reversed under the normal accounting rules. Estimates and payment receipts are
+planned Sales features, not yet implemented.
+
+Invoice drafts contain a unique number, customer name, dates, a selected
+base-currency receivable asset account, and one or more income lines. Drafts
+do not affect the ledger. Issuing atomically posts a debit to the receivable
+and credits to the selected income accounts, subject to period locks and the
+same permissions and audit trail as other postings. Issued invoices cannot be
+edited. Reversing the linked journal marks the invoice as reversed.
+
+The initial workflow supports only the company base currency and records
+amounts directly; it does not calculate tax, track payments or balances due,
+deliver invoices, or provide credit notes. An issued status does not mean an
+invoice is paid. Use an appropriately configured receivables account rather
+than a cash account.
 
 ## FX and monetary positions
 

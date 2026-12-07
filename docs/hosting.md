@@ -109,6 +109,11 @@ Numbered PHP migrations under
 `database/migrations` return a callable accepting a PDO connection. They run in
 order up to `database/schema-version`. MySQL DDL may commit implicitly; a failed
 migration requires restoring a verified backup, not retrying blindly.
+Code with schema target 2 can still serve the original schema 1 ledger when
+neither invoice table exists, but invoicing is unavailable until migration 2
+has completed through the verified update procedure. A partially created
+invoice schema or Sales setting is rejected. Do not apply migrations to a live database without
+a verified backup and the update maintenance procedure.
 If the repository's releases are private, configure `github_token` in the
 private configuration with a narrowly scoped, read-only GitHub token granting
 access to this repository's contents. Keep the token out of public files,

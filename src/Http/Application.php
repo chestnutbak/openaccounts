@@ -122,6 +122,14 @@ final class Application
         return $response->withStatus(303)->withHeader('Location', $this->url($path));
     }
 
+    private function fiscalStart(\DateTimeImmutable $today): string
+    {
+        $start = $today->format('Y').'-'.$this->company['fiscal_start'];
+        return $start > $today->format('Y-m-d')
+            ? ((int) $today->format('Y') - 1).'-'.$this->company['fiscal_start']
+            : $start;
+    }
+
     /** @param array<string, mixed> $input */
     private function text(array $input, string $key): string
     {
@@ -219,11 +227,22 @@ final class Application
         if ($post && $this->user['role'] === 'reader') {
             return $this->view($response, 'error', ['error' => 'Read-only users cannot change data.'], 403);
         }
-        if (in_array($path, ['/admin', '/admin/updates', '/admin/updates/check', '/admin/updates/install', '/settings', '/users', '/periods'], true) && $this->user['role'] !== 'admin') {
+        if (in_array($path, ['/admin', '/admin/modules', '/admin/updates', '/admin/updates/check', '/admin/updates/install', '/settings', '/users', '/periods'], true) && $this->user['role'] !== 'admin') {
             return $this->view($response, 'error', ['error' => 'Administrator permission is required.'], 403);
         }
         if ($path === '/admin') {
             return $this->view($response, 'admin');
+        }
+        if ($path === '/admin/modules') {
+            if ($post) {
+                $enabled = $this->text($input, 'sales_enabled');
+                if (!in_array($enabled, ['0', '1'], true)) {
+                    throw new AccountingError('Choose whether the Sales module is enabled.');
+                }
+                $this->ledger->setSalesEnabled($actor, $enabled === '1');
+                return $this->redirect($response, '/admin/modules');
+            }
+            return $this->view($response, 'modules');
         }
         if ($path === '/admin/updates/check' && $post) {
             $this->currentPath = '/admin/updates';
@@ -270,7 +289,48 @@ final class Application
             return $this->view($response, 'updates');
         }
         if ($path === '/') {
-            return $this->view($response, 'home', ['journals' => $this->db->query('SELECT * FROM journals ORDER BY id DESC LIMIT 100')->fetchAll()]);
+            $today = new \DateTimeImmutable('now', new \DateTimeZone($this->company['timezone']));
+            $start = $this->fiscalStart($today);
+            $end = $today->format('Y-m-d');
+            return $this->view($response, 'home', [
+                'journals' => $this->db->query('SELECT * FROM journals ORDER BY id DESC LIMIT 100')->fetchAll(),
+                'summary' => $this->reports->financial($start, $end), 'summary_start' => $start, 'summary_end' => $end,
+            ]);
+        }
+        if ($path === '/invoices' || $path === '/invoices/new' || preg_match('#^/invoices/([1-9]\d*)$#D', $path, $matches)) {
+            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 2) {
+                return $this->view($response, 'error', ['error' => 'Invoicing requires the version 2 database migration. Use the documented update procedure with a verified backup.'], 503);
+            }
+            if (!$this->ledger->salesEnabled()) {
+                return $this->view($response, 'error', ['error' => 'The Sales module is disabled. An administrator can enable it under Administration > Modules.'], 403);
+            }
+            if ($path === '/invoices') {
+                return $this->view($response, 'invoices', ['invoices' => $this->ledger->invoices()]);
+            }
+            $id = isset($matches[1]) ? (int) $matches[1] : null;
+            if ($post) {
+                if ($id !== null && $this->text($input, 'action') === 'issue') {
+                    $this->ledger->issueInvoice($actor, $id);
+                } else {
+                    $rows = $input['lines'] ?? null;
+                    if (!is_array($rows)) {
+                        throw new AccountingError('Invoice lines are required.');
+                    }
+                    $lines = [];
+                    foreach ($rows as $row) {
+                        if (!is_array($row)) {
+                            throw new AccountingError('Invalid invoice line.');
+                        }
+                        if ($this->text($row, 'description') === '' && $this->text($row, 'account') === '' && $this->text($row, 'amount') === '') {
+                            continue;
+                        }
+                        $lines[] = ['account' => $this->id($row, 'account'), 'description' => $this->text($row, 'description'), 'amount' => $this->locale->parse($this->text($row, 'amount'))];
+                    }
+                    $id = $this->ledger->saveInvoice($actor, $this->text($input, 'number'), $this->text($input, 'customer'), $this->text($input, 'date'), $this->text($input, 'due'), $this->id($input, 'receivable'), $lines, $this->text($input, 'request_key'), $id);
+                }
+                return $this->redirect($response, '/invoices/'.$id);
+            }
+            return $this->view($response, 'invoice', ['invoice' => $id !== null ? $this->ledger->invoice($id) : null, 'accounts' => $this->ledger->accounts()]);
         }
         if ($path === '/accounts') {
             if ($post) {
@@ -375,11 +435,7 @@ final class Application
         }
         if ($path === '/reports') {
             $today = new \DateTimeImmutable('now', new \DateTimeZone($this->company['timezone']));
-            $fiscal = $today->format('Y').'-'.$this->company['fiscal_start'];
-            if ($fiscal > $today->format('Y-m-d')) {
-                $fiscal = ((int) $today->format('Y') - 1).'-'.$this->company['fiscal_start'];
-            }
-            $start = $this->text($query, 'start') ?: $fiscal;
+            $start = $this->text($query, 'start') ?: $this->fiscalStart($today);
             $end = $this->text($query, 'end') ?: $today->format('Y-m-d');
             $report = $this->reports->financial($start, $end);
             $account = $this->text($query, 'account');

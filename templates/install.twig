@@ -7,7 +7,12 @@
     {% for key, label in {'token':'token','company':'company','currency':'base_currency','email':'email','password':'password','locale':'locale','timezone':'timezone','fiscal_start':'fiscal_start'} %}
     <label>{{ t(label) }}<input name="{{ key }}" type="{{ key in ['token','password'] ? 'password' : (key == 'email' ? 'email' : 'text') }}"
         value="{{ key == 'locale' ? 'en' : (key == 'timezone' ? 'UTC' : (key == 'fiscal_start' ? '01-01' : '')) }}" required
-        autocomplete="{{ key == 'password' ? 'new-password' : 'off' }}"></label>
+        autocomplete="{{ key == 'password' ? 'new-password' : 'off' }}"
+        {% if key == 'token' %}minlength="64" maxlength="64" pattern="[a-f0-9]{64}" aria-describedby="setup-token-help"{% endif %}
+        {% if key == 'password' %}minlength="12" maxlength="72" aria-describedby="setup-password-help"{% endif %}>
+        {% if key == 'token' %}<small id="setup-token-help">{{ t('setup_token_help') }}</small>{% endif %}
+        {% if key == 'password' %}<small id="setup-password-help">{{ t('setup_password_help') }}</small>{% endif %}
+    </label>
     {% endfor %}
     <button>{{ t('install') }}</button>
 </form>

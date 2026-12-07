@@ -36,7 +36,7 @@ final class VerifiedBackupTest extends TestCase
             self::fail('The dedicated restore-test database must be empty.');
         }
         $this->source->exec('SET FOREIGN_KEY_CHECKS = 0');
-        foreach (['audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
+        foreach (['invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
             $this->source->exec('DROP TABLE IF EXISTS '.$table);
         }
         $this->source->exec('SET FOREIGN_KEY_CHECKS = 1');
@@ -96,8 +96,8 @@ final class VerifiedBackupTest extends TestCase
     {
         mkdir($this->directory.'/migration', 0700);
         mkdir($this->directory.'/migration/migrations', 0700);
-        file_put_contents($this->directory.'/migration/schema-version', "2\n");
-        file_put_contents($this->directory.'/migration/migrations/002_test.php', <<<'PHP'
+        file_put_contents($this->directory.'/migration/schema-version', "3\n");
+        file_put_contents($this->directory.'/migration/migrations/003_test.php', <<<'PHP'
             <?php
             return static function (PDO $db): void {
                 $db->exec('CREATE TABLE migration_test (id INT PRIMARY KEY) ENGINE=InnoDB');
@@ -105,14 +105,26 @@ final class VerifiedBackupTest extends TestCase
             PHP);
         try {
             $this->archive = VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage', $this->directory.'/migration');
-            self::assertSame(1, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(2, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
             self::assertSame(0, (int) $this->restore->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn());
         } finally {
-            unlink($this->directory.'/migration/migrations/002_test.php');
+            unlink($this->directory.'/migration/migrations/003_test.php');
             unlink($this->directory.'/migration/schema-version');
             rmdir($this->directory.'/migration/migrations');
             rmdir($this->directory.'/migration');
         }
+    }
+
+    public function testInvoiceMigrationIsRehearsedAgainstLegacyBackup(): void
+    {
+        $this->source->exec('DROP TABLE invoice_lines');
+        $this->source->exec('DROP TABLE invoices');
+        $this->source->exec('ALTER TABLE company DROP COLUMN sales_enabled');
+        $this->source->exec('UPDATE installation SET schema_version = 1 WHERE id = 1');
+        $this->archive = VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage', dirname(__DIR__, 2).'/database');
+        self::assertSame(1, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(0, (int) $this->source->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('invoices', 'invoice_lines')")->fetchColumn());
+        self::assertSame(0, (int) $this->restore->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn());
     }
 
     public function testSourceCannotAlsoBeTheRestoreDatabase(): void
@@ -125,8 +137,8 @@ final class VerifiedBackupTest extends TestCase
     {
         mkdir($this->directory.'/migration', 0700);
         mkdir($this->directory.'/migration/migrations', 0700);
-        file_put_contents($this->directory.'/migration/schema-version', "2\n");
-        file_put_contents($this->directory.'/migration/migrations/002_test.php', <<<'PHP'
+        file_put_contents($this->directory.'/migration/schema-version', "3\n");
+        file_put_contents($this->directory.'/migration/migrations/003_test.php', <<<'PHP'
             <?php
             return static function (PDO $db): void {
                 $db->exec('CREATE TABLE migration_test (id INT PRIMARY KEY) ENGINE=InnoDB');
@@ -138,7 +150,7 @@ final class VerifiedBackupTest extends TestCase
             self::fail('Failed migration rehearsal was accepted.');
         } catch (\RuntimeException $e) {
             self::assertSame('Fixture migration failed.', $e->getMessage());
-            self::assertSame(1, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(2, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
             self::assertSame('Backup fixture', $this->source->query('SELECT name FROM company')->fetchColumn());
             self::assertSame(1, (int) $this->restore->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'migration_test'")->fetchColumn());
         } finally {
@@ -153,7 +165,7 @@ final class VerifiedBackupTest extends TestCase
             foreach (glob($this->directory.'/storage/backups/*.zip') ?: [] as $backup) {
                 unlink($backup);
             }
-            unlink($this->directory.'/migration/migrations/002_test.php');
+            unlink($this->directory.'/migration/migrations/003_test.php');
             unlink($this->directory.'/migration/schema-version');
             rmdir($this->directory.'/migration/migrations');
             rmdir($this->directory.'/migration');

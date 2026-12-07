@@ -2,5 +2,9 @@
 {% block content %}
 <h1>{{ t('error') }}</h1>
 <p role="alert">{{ error }}</p>
+{% if current_path == '/install' %}
+<a href="{{ url('/install') }}">{{ t('back_install') }}</a>
+{% else %}
 <a href="{{ url('/') }}">{{ t('back') }}</a>
+{% endif %}
 {% endblock %}

@@ -2,12 +2,22 @@
 {% import 'icons.twig' as icons %}
 {% block content %}
 <h1>{{ t('home') }}</h1>
+<section aria-labelledby="financial-summary-heading">
+    <h2 id="financial-summary-heading">{{ t('financial_summary') }}</h2>
+    <p>{{ t('financial_summary_help') }} {{ summary_end }} &middot; {{ t('profit_period') }}: {{ summary_start }} &ndash; {{ summary_end }}</p>
+    <dl class="summary-grid">
+        {% for key in ['assets', 'liabilities', 'profit'] %}
+        <div><dt>{{ t(key) }}</dt><dd>{{ summary[key]|money(company.base_currency) }}</dd></div>
+        {% endfor %}
+    </dl>
+    <a href="{{ url('/reports?start=' ~ summary_start ~ '&end=' ~ summary_end) }}">{{ t('view_reports') }}</a>
+</section>
 {% if user.role != 'reader' %}<a class="button" href="{{ url('/journals/new') }}">{{ icons.icon('plus-lg') }} {{ t('new_journal') }}</a>{% endif %}
 <p>{{ t('recent') }}</p>
-<table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('status') }}</th><th>{{ t('kind') }}</th></tr></thead>
+<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('status') }}</th><th>{{ t('kind') }}</th></tr></thead>
 <tbody>
 {% for journal in journals %}
 <tr><td>{{ journal.entry_date }}</td><td><a href="{{ url('/journals/' ~ journal.id) }}">{{ journal.description }}</a></td><td>{{ t(journal.status) }}</td><td>{{ t('kind.' ~ journal.kind) }}</td></tr>
 {% else %}<tr><td colspan="4">{{ t('no_journals') }}</td></tr>{% endfor %}
-</tbody></table>
+</tbody></table></div>
 {% endblock %}

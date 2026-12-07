@@ -10,9 +10,13 @@ or certified accounting/tax software for any jurisdiction.
 - Editable chart of accounts and grouping accounts.
 - Accrual double-entry drafts, atomic posting, opening balances, linked reversals,
   period locks, and an application audit trail.
+- Base-currency invoice drafts and issuance to chosen receivable and income accounts.
+- An administrator-controlled Sales module; disabling it preserves documents
+  and posted ledger entries.
 - Multi-currency journals, immutable historical applied rates, monetary positions,
   and previewed FX settlement/revaluation journals.
 - Trial balance, general ledger, income statement, balance sheet, and CSV export.
+- Home-page snapshot of posted balances and current fiscal-year profit.
 - English UI catalog, locale-aware decimal display/input, and RTL layout hooks.
 - Guarded browser installation and optional CLI setup.
 - Administration hub for company settings, users, accounting periods, and audit
@@ -20,8 +24,8 @@ or certified accounting/tax software for any jurisdiction.
 - Administrator-facing GitHub release checks and guarded UI updates with
   backup verification and versioned migrations.
 
-Invoicing, bills, payment matching, banking integrations, payroll, tax returns,
-and jurisdiction rule packs are not included.
+Invoice payments and delivery, bills, payment matching, banking integrations,
+payroll, tax returns, and jurisdiction rule packs are not included.
 
 ## Requirements and setup
 

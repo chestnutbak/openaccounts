@@ -51,7 +51,7 @@ final class LedgerTest extends TestCase
     private function resetSchema(): void
     {
         $this->db->exec('SET FOREIGN_KEY_CHECKS = 0');
-        foreach (['audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
+        foreach (['invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
             $this->db->exec('DROP TABLE IF EXISTS '.$table);
         }
         $this->db->exec('SET FOREIGN_KEY_CHECKS = 1');
@@ -265,6 +265,180 @@ final class LedgerTest extends TestCase
         self::assertTrue(BigDecimal::of($ledger['lines'][0]['running'])->isEqualTo('80'));
     }
 
+    public function testInvoiceIssuanceIsAtomicIdempotentAndReflectsReversal(): void
+    {
+        $key = bin2hex(random_bytes(32));
+        $lines = [
+            ['account' => $this->accounts['4000'], 'description' => 'Work', 'amount' => '80.00'],
+            ['account' => $this->accounts['4000'], 'description' => 'Materials', 'amount' => '20.00'],
+        ];
+        $id = $this->ledger->saveInvoice(1, 'INV-1', 'Example customer', '2026-01-10', '2026-02-10', $this->accounts['1000'], $lines, $key);
+        self::assertSame($id, $this->ledger->saveInvoice(1, 'INV-1', 'Example customer', '2026-01-10', '2026-02-10', $this->accounts['1000'], $lines, $key));
+        self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn());
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', true);
+        try {
+            $this->ledger->issueInvoice(1, $id);
+            self::fail('A locked period must reject invoice issuance.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('locked', $e->getMessage());
+        }
+        self::assertNull($this->ledger->invoice($id)['journal_id']);
+        self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn());
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', false);
+        $journal = $this->ledger->issueInvoice(1, $id);
+        self::assertSame($journal, $this->ledger->issueInvoice(1, $id));
+        $report = (new Reports($this->db))->financial('2026-01-01', '2026-12-31');
+        self::assertTrue(BigDecimal::of($report['assets'])->isEqualTo('100'));
+        self::assertTrue(BigDecimal::of($report['income'])->isEqualTo('100'));
+        self::assertSame(1, (int) $this->db->query("SELECT COUNT(*) FROM audit_events WHERE action = 'invoice.issued'")->fetchColumn());
+        try {
+            $this->ledger->saveInvoice(1, 'INV-1', 'Changed', '2026-01-10', '2026-02-10', $this->accounts['1000'], $lines, bin2hex(random_bytes(32)), $id);
+            self::fail('Issued invoices must not be editable.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('cannot be edited', $e->getMessage());
+        }
+        $reversal = $this->ledger->reverse(1, $journal, '2026-02-01', bin2hex(random_bytes(32)));
+        self::assertSame($reversal, (int) $this->ledger->invoice($id)['reversal_id']);
+        $report = (new Reports($this->db))->financial('2026-01-01', '2026-12-31');
+        self::assertTrue(BigDecimal::of($report['assets'])->isZero());
+        self::assertTrue(BigDecimal::of($report['income'])->isZero());
+    }
+
+    public function testInvoiceRejectsInvalidAccountsAndReaderWrites(): void
+    {
+        $lines = [['account' => $this->accounts['1000'], 'description' => 'Not income', 'amount' => '10']];
+        try {
+            $this->ledger->saveInvoice(1, 'INV-2', 'Customer', '2026-01-01', '2026-01-01', $this->accounts['1000'], $lines, bin2hex(random_bytes(32)));
+            self::fail('Asset accounts cannot be invoice income accounts.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('income account', $e->getMessage());
+        }
+        self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM invoices')->fetchColumn());
+        $reader = $this->ledger->addUser(1, 'Reader', 'invoice-reader@example.test', 'fixture-password-only', 'reader');
+        $lines[0]['account'] = $this->accounts['4000'];
+        $this->expectException(AccountingError::class);
+        $this->ledger->saveInvoice($reader, 'INV-2', 'Customer', '2026-01-01', '2026-01-01', $this->accounts['1000'], $lines, bin2hex(random_bytes(32)));
+    }
+
+    public function testInvoiceDraftValidationAndChangedAccountRollback(): void
+    {
+        $key = bin2hex(random_bytes(32));
+        $lines = [['account' => $this->accounts['4000'], 'description' => 'Service', 'amount' => '10.00']];
+        $id = $this->ledger->saveInvoice(1, 'INV-3', 'Customer', '2026-01-01', '2026-01-01', $this->accounts['1000'], $lines, $key);
+        try {
+            $this->ledger->saveInvoice(1, 'INV-3', 'Another customer', '2026-01-01', '2026-01-01', $this->accounts['1000'], $lines, $key);
+            self::fail('A creation key must not accept changed data.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('different invoice data', $e->getMessage());
+        }
+        try {
+            $this->ledger->settings(1, ['name' => 'Fixture company', 'base_currency' => 'EUR', 'timezone' => 'UTC', 'locale' => 'en', 'fiscal_start' => '01-01']);
+            self::fail('A draft invoice must freeze the base currency.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('invoices exist', $e->getMessage());
+        }
+        $this->ledger->editAccount(1, $this->accounts['4000'], 'Inactive income', false);
+        try {
+            $this->ledger->issueInvoice(1, $id);
+            self::fail('An inactive account must prevent issuance.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('active posting account', $e->getMessage());
+        }
+        self::assertNull($this->ledger->invoice($id)['journal_id']);
+        self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn());
+    }
+
+    public function testInvoiceMigrationPreservesLegacyLedgerAndGatesFeature(): void
+    {
+        $journal = $this->posted([$this->line($this->accounts['1000'], 'debit', '10'), $this->line($this->accounts['4000'], 'credit', '10')]);
+        $this->db->exec('DROP TABLE invoice_lines');
+        $this->db->exec('DROP TABLE invoices');
+        $this->db->exec('ALTER TABLE company DROP COLUMN sales_enabled');
+        $this->db->exec('UPDATE installation SET schema_version = 1 WHERE id = 1');
+        self::assertTrue($this->installer->installed());
+        $app = $this->application();
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/invoices');
+        self::assertSame(503, $app->handle($request, new Response())->getStatusCode());
+        $this->db->exec('CREATE TABLE invoices (id INT PRIMARY KEY) ENGINE=InnoDB');
+        try {
+            $this->installer->installed();
+            self::fail('A partial migration must not be accepted as the old schema.');
+        } catch (\RuntimeException $e) {
+            self::assertStringContainsString('Unsupported schema version', $e->getMessage());
+        }
+        $this->db->exec('DROP TABLE invoices');
+        Migrations::run($this->db, dirname(__DIR__, 2).'/database');
+        self::assertSame(2, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame('posted', $this->ledger->journal($journal)['status']);
+        self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
+    }
+
+    public function testInvoiceHttpCreationAndReaderProtection(): void
+    {
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $get = $factory->createServerRequest('GET', 'http://localhost/invoices/new');
+        self::assertSame(200, $app->handle($get, new Response())->getStatusCode());
+        $input = ['csrf' => $_SESSION['csrf'], 'action' => 'save', 'request_key' => bin2hex(random_bytes(32)), 'number' => 'INV-HTTP', 'customer' => 'Customer', 'date' => '2026-01-01', 'due' => '2026-01-31', 'receivable' => (string) $this->accounts['1000'], 'lines' => [['account' => (string) $this->accounts['4000'], 'description' => 'Service', 'amount' => '12.50']]];
+        $post = $factory->createServerRequest('POST', 'http://localhost/invoices/new')->withParsedBody($input);
+        $response = $app->handle($post, new Response());
+        self::assertSame(303, $response->getStatusCode());
+        $detail = $app->handle($factory->createServerRequest('GET', 'http://localhost'.$response->getHeaderLine('Location')), new Response());
+        self::assertStringContainsString('12.50 USD', (string) $detail->getBody());
+        $_SESSION['user'] = $this->ledger->addUser(1, 'Reader', 'reader-invoices@example.test', 'fixture-password-only', 'reader');
+        self::assertSame(403, $app->handle($post, new Response())->getStatusCode());
+    }
+
+    public function testSalesModuleCanBeDisabledWithoutChangingDocumentsOrLedger(): void
+    {
+        $lines = [['account' => $this->accounts['4000'], 'description' => 'Service', 'amount' => '25']];
+        $id = $this->ledger->saveInvoice(1, 'INV-MODULE', 'Customer', '2026-01-01', '2026-01-31', $this->accounts['1000'], $lines, bin2hex(random_bytes(32)));
+        $journal = $this->ledger->issueInvoice(1, $id);
+        $draft = $this->ledger->saveInvoice(1, 'INV-DRAFT', 'Customer', '2026-01-01', '2026-01-31', $this->accounts['1000'], $lines, bin2hex(random_bytes(32)));
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $toggle = $factory->createServerRequest('POST', 'http://localhost/admin/modules');
+        self::assertSame(200, $app->handle($factory->createServerRequest('GET', 'http://localhost/admin/modules'), new Response())->getStatusCode());
+        $response = $app->handle($toggle->withParsedBody(['csrf' => $_SESSION['csrf'], 'sales_enabled' => '0']), new Response());
+        self::assertSame(303, $response->getStatusCode());
+        self::assertFalse($this->ledger->salesEnabled());
+        self::assertSame(403, $app->handle($factory->createServerRequest('GET', 'http://localhost/invoices/'.$id), new Response())->getStatusCode());
+        $home = $app->handle($factory->createServerRequest('GET', 'http://localhost/'), new Response());
+        self::assertStringNotContainsString('href="/invoices"', (string) $home->getBody());
+        try {
+            $this->ledger->issueInvoice(1, $draft);
+            self::fail('Disabled sales must reject issuance even when called directly.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('disabled', $e->getMessage());
+        }
+        try {
+            $this->ledger->saveInvoice(1, 'INV-BLOCKED', 'Customer', '2026-01-01', '2026-01-31', $this->accounts['1000'], $lines, bin2hex(random_bytes(32)));
+            self::fail('Disabled sales must reject invoice creation.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('disabled', $e->getMessage());
+        }
+        self::assertSame('posted', $this->ledger->journal($journal)['status']);
+        self::assertTrue(BigDecimal::of((new Reports($this->db))->financial('2026-01-01', '2026-12-31')['income'])->isEqualTo('25'));
+        $reader = $this->ledger->addUser(1, 'Reader', 'module-reader@example.test', 'fixture-password-only', 'reader');
+        $_SESSION['user'] = $reader;
+        self::assertSame(403, $app->handle($factory->createServerRequest('GET', 'http://localhost/admin/modules'), new Response())->getStatusCode());
+        self::assertSame(403, $app->handle($toggle->withParsedBody(['csrf' => $_SESSION['csrf'], 'sales_enabled' => '1']), new Response())->getStatusCode());
+        try {
+            $this->ledger->setSalesEnabled($reader, true);
+            self::fail('Only administrators may change modules.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('permission', $e->getMessage());
+        }
+        $_SESSION['user'] = 1;
+        self::assertSame(400, $app->handle($toggle->withParsedBody(['csrf' => $_SESSION['csrf'], 'sales_enabled' => 'invalid']), new Response())->getStatusCode());
+        self::assertSame(400, $app->handle($toggle->withParsedBody(['csrf' => 'invalid', 'sales_enabled' => '1']), new Response())->getStatusCode());
+        self::assertSame(303, $app->handle($toggle->withParsedBody(['csrf' => $_SESSION['csrf'], 'sales_enabled' => '1']), new Response())->getStatusCode());
+        self::assertSame(200, $app->handle($factory->createServerRequest('GET', 'http://localhost/invoices/'.$id), new Response())->getStatusCode());
+        self::assertSame($journal, (int) $this->ledger->invoice($id)['journal_id']);
+        self::assertNull($this->ledger->invoice($draft)['journal_id']);
+        self::assertSame(2, (int) $this->db->query("SELECT COUNT(*) FROM audit_events WHERE action = 'module.sales'")->fetchColumn());
+    }
+
     private function application(bool $rewrite = true, string $base = ''): Application
     {
         $config = new Config([
@@ -273,6 +447,30 @@ final class LedgerTest extends TestCase
             'base_path' => $base, 'production' => false, 'rewrite' => $rewrite, 'updates_enabled' => false,
         ], dirname(__DIR__, 2));
         return new Application($this->db, $config);
+    }
+
+    public function testHomeFinancialSummaryUsesPostedEntriesAndFiscalPeriod(): void
+    {
+        $this->db->exec("UPDATE company SET fiscal_start = '12-31' WHERE id = 1");
+        $today = new \DateTimeImmutable('today', new \DateTimeZone('UTC'));
+        $year = (int) $today->format('Y');
+        $start = $today->format('m-d') < '12-31' ? ($year - 1).'-12-31' : $year.'-12-31';
+        $previous = (new \DateTimeImmutable($start))->modify('-1 day')->format('Y-m-d');
+        $this->posted([$this->line($this->accounts['1000'], 'debit', '40'), $this->line($this->accounts['4000'], 'credit', '40')], $previous);
+        $this->posted([$this->line($this->accounts['1000'], 'debit', '100'), $this->line($this->accounts['4000'], 'credit', '100')], $today->format('Y-m-d'));
+        $this->posted([$this->line($this->accounts['1000'], 'debit', '25'), $this->line($this->accounts['2000'], 'credit', '25')], $today->format('Y-m-d'));
+        $this->ledger->draft(1, $today->format('Y-m-d'), 'Draft', [$this->line($this->accounts['1000'], 'debit', '300'), $this->line($this->accounts['4000'], 'credit', '300')], bin2hex(random_bytes(32)));
+        $this->posted([$this->line($this->accounts['1000'], 'debit', '500'), $this->line($this->accounts['4000'], 'credit', '500')], $today->modify('+1 day')->format('Y-m-d'));
+
+        $app = $this->application(false, '/books');
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/books/index.php')->withQueryParams(['route' => '/']);
+        $response = $app->handle($request, new Response());
+        $html = (string) $response->getBody();
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('<dt>Assets</dt><dd>165.00 USD</dd>', $html);
+        self::assertStringContainsString('<dt>Liabilities</dt><dd>25.00 USD</dd>', $html);
+        self::assertStringContainsString('<dt>Period profit / loss</dt><dd>100.00 USD</dd>', $html);
+        self::assertStringContainsString('href="/books/index.php?route=%2Freports&amp;start='.$start.'&amp;end='.$today->format('Y-m-d').'"', $html);
     }
 
     public function testHttpScreensRenderAndReaderCannotMutate(): void
@@ -447,6 +645,7 @@ final class LedgerTest extends TestCase
 
     public function testMigrationsApplyInOrderAndRejectMissingSteps(): void
     {
+        $this->db->exec('UPDATE installation SET schema_version = 1 WHERE id = 1');
         $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-migration-'.bin2hex(random_bytes(12));
         if (!mkdir($directory, 0700) || !mkdir($directory.'/migrations', 0700)) {
             self::fail('Cannot create migration fixture directory.');
@@ -490,6 +689,7 @@ final class LedgerTest extends TestCase
 
     public function testFailedMigrationDoesNotAdvanceSchemaVersion(): void
     {
+        $this->db->exec('UPDATE installation SET schema_version = 1 WHERE id = 1');
         $directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-migration-'.bin2hex(random_bytes(12));
         if (!mkdir($directory, 0700) || !mkdir($directory.'/migrations', 0700)) {
             self::fail('Cannot create migration fixture directory.');

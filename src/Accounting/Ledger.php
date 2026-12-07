@@ -12,7 +12,7 @@ use PDO;
 /**
  * @phpstan-type Line array{account: int, side: string, currency: string, amount: string, rate: string, base: string, delta: string}
  * @phpstan-type InputLine array{account: int, side: string, currency: string, amount: string, rate: string}
- * @phpstan-type Company array{id: int, name: string, base_currency: string, locale: string, timezone: string, fiscal_start: string}
+ * @phpstan-type Company array{id: int, name: string, base_currency: string, locale: string, timezone: string, fiscal_start: string, sales_enabled?: int}
  * @phpstan-type Account array{id: int, code: string, name: string, category: string, parent_id: ?int, currency: ?string, active: int, is_group: int}
  */
 final class Ledger
@@ -35,6 +35,33 @@ final class Ledger
     public function accounts(): array
     {
         return $this->db->query('SELECT * FROM accounts ORDER BY code')->fetchAll();
+    }
+
+    public function salesEnabled(): bool
+    {
+        return (int) ($this->company()['sales_enabled'] ?? 0) === 1;
+    }
+
+    private function requireSales(): void
+    {
+        if (!$this->salesEnabled()) {
+            throw new AccountingError('The Sales module is disabled or requires a database upgrade.');
+        }
+    }
+
+    public function setSalesEnabled(int $actor, bool $enabled): void
+    {
+        $this->write($actor, function () use ($actor, $enabled): void {
+            $company = $this->company();
+            if (!array_key_exists('sales_enabled', $company)) {
+                throw new AccountingError('The Sales module requires the version 2 database migration.');
+            }
+            if ((bool) $company['sales_enabled'] === $enabled) {
+                return;
+            }
+            $this->db->prepare('UPDATE company SET sales_enabled = ? WHERE id = 1')->execute([(int) $enabled]);
+            Database::audit($this->db, $actor, 'module.sales', ['enabled' => $enabled]);
+        }, true);
     }
 
     /** @return Account */
@@ -131,8 +158,13 @@ final class Ledger
             if ($name === '' || mb_strlen($name) > 160 || !in_array($timezone, \DateTimeZone::listIdentifiers(), true) || !preg_match('/^[a-zA-Z]{2,3}(?:[_-][a-zA-Z0-9]{2,8})*$/D', $locale) || strlen($locale) > 40) {
                 throw new AccountingError('Invalid company settings.');
             }
-            if ($currency !== $old['base_currency'] && (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn() > 0) {
-                throw new AccountingError('Base currency cannot change once journals exist.');
+            if ($currency !== $old['base_currency']) {
+                $hasJournals = (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn() > 0;
+                $hasInvoices = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 2
+                    && (int) $this->db->query('SELECT COUNT(*) FROM invoices')->fetchColumn() > 0;
+                if ($hasJournals || $hasInvoices) {
+                    throw new AccountingError('Base currency cannot change once journals or invoices exist.');
+                }
             }
             $this->db->prepare('UPDATE company SET name = ?, base_currency = ?, locale = ?, timezone = ?, fiscal_start = ? WHERE id = 1')->execute([$name, $currency, $locale, $timezone, $fiscal]);
             Database::audit($this->db, $actor, 'company.updated', ['before' => $old, 'after' => $settings]);
@@ -247,6 +279,132 @@ final class Ledger
     private function digest(array $data): string
     {
         return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function invoices(): array
+    {
+        $this->requireSales();
+        return $this->db->query('SELECT i.*, r.id AS reversal_id, COALESCE(SUM(l.amount), 0) AS total FROM invoices i JOIN invoice_lines l ON l.invoice_id = i.id LEFT JOIN journals r ON r.reversal_of = i.journal_id GROUP BY i.id, r.id ORDER BY i.id DESC LIMIT 500')->fetchAll();
+    }
+
+    /** @return array<string, mixed> */
+    public function invoice(int $id): array
+    {
+        $this->requireSales();
+        $statement = $this->db->prepare('SELECT i.*, r.id AS reversal_id FROM invoices i LEFT JOIN journals r ON r.reversal_of = i.journal_id WHERE i.id = ?');
+        $statement->execute([$id]);
+        $invoice = $statement->fetch();
+        if (!$invoice) {
+            throw new AccountingError('Invoice does not exist.');
+        }
+        $statement = $this->db->prepare('SELECT l.*, a.code, a.name FROM invoice_lines l JOIN accounts a ON a.id = l.income_account_id WHERE l.invoice_id = ? ORDER BY l.id');
+        $statement->execute([$id]);
+        $invoice['lines'] = $statement->fetchAll();
+        $total = BigDecimal::zero();
+        foreach ($invoice['lines'] as $line) {
+            $total = $total->plus($line['amount']);
+        }
+        $invoice['total'] = (string) $total;
+        return $invoice;
+    }
+
+    /** @param list<array{account: int, description: string, amount: string}> $lines */
+    public function saveInvoice(int $actor, string $number, string $customer, string $date, string $due, int $receivable, array $lines, string $key, ?int $id = null): int
+    {
+        return $this->write($actor, function () use ($actor, $number, $customer, $date, $due, $receivable, $lines, $key, $id): int {
+            $this->requireSales();
+            $this->key($key);
+            $digest = $this->digest([$number, $customer, $date, $due, $receivable, $lines]);
+            if ($id === null) {
+                $existing = $this->db->prepare('SELECT id, created_by, request_digest FROM invoices WHERE request_key = ?');
+                $existing->execute([$key]);
+                $row = $existing->fetch();
+                if ($row) {
+                    if ((int) $row['created_by'] !== $actor || !hash_equals($row['request_digest'], $digest)) {
+                        throw new AccountingError('Request identifier was already used for different invoice data.');
+                    }
+                    return (int) $row['id'];
+                }
+            } elseif ($this->invoice($id)['journal_id'] !== null) {
+                throw new AccountingError('Issued invoices cannot be edited.');
+            }
+            $number = trim($number);
+            $customer = trim($customer);
+            Amounts::date($date);
+            Amounts::date($due);
+            if ($number === '' || mb_strlen($number) > 64 || $customer === '' || mb_strlen($customer) > 160 || $due < $date) {
+                throw new AccountingError('Provide an invoice number, customer, and a due date on or after the invoice date.');
+            }
+            $currency = $this->company()['base_currency'];
+            $account = $this->account($receivable);
+            if ($account['category'] !== 'asset' || ($account['currency'] !== null && $account['currency'] !== $currency)) {
+                throw new AccountingError('Choose an active base-currency receivable asset account.');
+            }
+            if (count($lines) < 1 || count($lines) > 99) {
+                throw new AccountingError('An invoice needs 1 to 99 lines.');
+            }
+            $total = BigDecimal::zero();
+            foreach ($lines as $line) {
+                $income = $this->account($line['account']);
+                if ($income['category'] !== 'income' || $income['currency'] !== null || trim($line['description']) === '' || mb_strlen($line['description']) > 255) {
+                    throw new AccountingError('Each invoice line needs a description and an active income account.');
+                }
+                $total = $total->plus(Amounts::money($line['amount'], $currency));
+            }
+            Amounts::money((string) $total, $currency);
+            $duplicate = $this->db->prepare('SELECT id FROM invoices WHERE number = ? AND id <> ?');
+            $duplicate->execute([$number, $id ?? 0]);
+            if ($duplicate->fetchColumn()) {
+                throw new AccountingError('Invoice number is already in use.');
+            }
+            if ($id === null) {
+                $this->db->prepare('INSERT INTO invoices (number, customer, invoice_date, due_date, currency, receivable_account_id, request_key, request_digest, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')->execute([$number, $customer, $date, $due, $currency, $receivable, $key, $digest, $actor]);
+                $id = (int) $this->db->lastInsertId();
+            } else {
+                $this->db->prepare('UPDATE invoices SET number = ?, customer = ?, invoice_date = ?, due_date = ?, receivable_account_id = ? WHERE id = ?')->execute([$number, $customer, $date, $due, $receivable, $id]);
+                $this->db->prepare('DELETE FROM invoice_lines WHERE invoice_id = ?')->execute([$id]);
+            }
+            $insert = $this->db->prepare('INSERT INTO invoice_lines (invoice_id, income_account_id, description, amount) VALUES (?, ?, ?, ?)');
+            foreach ($lines as $line) {
+                $insert->execute([$id, $line['account'], trim($line['description']), $line['amount']]);
+            }
+            Database::audit($this->db, $actor, 'invoice.saved', ['invoice' => $id]);
+            return $id;
+        });
+    }
+
+    public function issueInvoice(int $actor, int $id): int
+    {
+        return $this->write($actor, function () use ($actor, $id): int {
+            $this->requireSales();
+            $invoice = $this->invoice($id);
+            if ($invoice['journal_id'] !== null) {
+                return (int) $invoice['journal_id'];
+            }
+            $currency = $this->company()['base_currency'];
+            if ($currency !== $invoice['currency']) {
+                throw new AccountingError('Invoice currency no longer matches the company base currency.');
+            }
+            $receivable = $this->account((int) $invoice['receivable_account_id']);
+            if ($receivable['category'] !== 'asset' || ($receivable['currency'] !== null && $receivable['currency'] !== $currency)) {
+                throw new AccountingError('Choose an active base-currency receivable asset account.');
+            }
+            $input = [['account' => (int) $invoice['receivable_account_id'], 'side' => 'debit', 'currency' => $currency, 'amount' => $invoice['total'], 'rate' => '1']];
+            foreach ($invoice['lines'] as $line) {
+                $account = $this->account((int) $line['income_account_id']);
+                if ($account['category'] !== 'income' || $account['currency'] !== null) {
+                    throw new AccountingError('Choose active income accounts for all invoice lines.');
+                }
+                $input[] = ['account' => (int) $line['income_account_id'], 'side' => 'credit', 'currency' => $currency, 'amount' => $line['amount'], 'rate' => '1'];
+            }
+            $lines = $this->normalLines($input);
+            $key = bin2hex(random_bytes(32));
+            $journal = $this->createPosted($actor, $invoice['invoice_date'], 'Invoice '.$invoice['number'], 'normal', $key, $this->digest(['invoice', $id]), $lines, ['invoice' => $id]);
+            $this->db->prepare('UPDATE invoices SET journal_id = ? WHERE id = ?')->execute([$journal, $id]);
+            Database::audit($this->db, $actor, 'invoice.issued', ['invoice' => $id, 'journal' => $journal]);
+            return $journal;
+        });
     }
 
     /** @param list<InputLine> $lines */

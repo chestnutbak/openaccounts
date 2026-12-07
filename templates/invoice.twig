@@ -1,0 +1,34 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ invoice ? t('invoice') ~ ' ' ~ invoice.number : t('new_invoice') }}</h1>
+<p>{{ t('invoice_help') }}</p>
+{% if (not invoice or not invoice.journal_id) and user.role != 'reader' %}
+<p>{{ t('decimal_help') }} <strong>{{ separator }}</strong></p>
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="save">
+<label>{{ t('invoice_number') }}<input name="number" maxlength="64" value="{{ invoice ? invoice.number : '' }}" required></label>
+<label>{{ t('customer') }}<input name="customer" maxlength="160" value="{{ invoice ? invoice.customer : '' }}" required></label>
+<label>{{ t('date') }}<input type="date" name="date" value="{{ invoice ? invoice.invoice_date : today }}" required></label>
+<label>{{ t('due_date') }}<input type="date" name="due" value="{{ invoice ? invoice.due_date : today }}" required></label>
+<label>{{ t('receivable_account') }}<select name="receivable" required><option value="">{{ t('select') }}</option>{% for account in accounts %}{% if account.active and not account.is_group and account.category == 'asset' and (not account.currency or account.currency == company.base_currency) %}<option value="{{ account.id }}" {{ invoice and invoice.receivable_account_id == account.id ? 'selected' : '' }}>{{ account.code }} {{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+<div class="scroll"><table><thead><tr><th>{{ t('description') }}</th><th>{{ t('income_account') }}</th><th>{{ t('amount') }} ({{ company.base_currency }})</th></tr></thead><tbody>
+{% for i in 0..(invoice ? max(5, invoice.lines|length) : 5) %}
+{% set line = invoice ? invoice.lines[i] ?? null : null %}
+<tr><td><input name="lines[{{ i }}][description]" maxlength="255" value="{{ line ? line.description : '' }}" aria-label="{{ t('description') }}"></td>
+<td><select name="lines[{{ i }}][account]" aria-label="{{ t('income_account') }}"><option value="">{{ t('select') }}</option>{% for account in accounts %}{% if account.active and not account.is_group and account.category == 'income' and not account.currency %}<option value="{{ account.id }}" {{ line and line.income_account_id == account.id ? 'selected' : '' }}>{{ account.code }} {{ account.name }}</option>{% endif %}{% endfor %}</select></td>
+<td><input name="lines[{{ i }}][amount]" inputmode="decimal" value="{{ line ? line.amount|replace({'.': separator}) : '' }}" aria-label="{{ t('amount') }}"></td></tr>
+{% endfor %}
+</tbody></table></div>
+<button>{{ t('save') }}</button>
+</form>
+{% endif %}
+{% if invoice %}
+<p>{{ t('customer') }}: {{ invoice.customer }} &middot; {{ t('date') }}: {{ invoice.invoice_date }} &middot; {{ t('due_date') }}: {{ invoice.due_date }}</p>
+<p>{{ t('status') }}: {{ t(invoice.reversal_id ? 'invoice_reversed' : (invoice.journal_id ? 'invoice_issued' : 'draft')) }} &middot; {{ t('total') }}: {{ invoice.total|money(invoice.currency) }}</p>
+<div class="scroll"><table><thead><tr><th>{{ t('description') }}</th><th>{{ t('income_account') }}</th><th>{{ t('amount') }}</th></tr></thead><tbody>
+{% for line in invoice.lines %}<tr><td>{{ line.description }}</td><td>{{ line.code }} {{ line.name }}</td><td>{{ line.amount|money(invoice.currency) }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if invoice.journal_id %}<p>{{ t('invoice_journal') }}: <a href="{{ url('/journals/' ~ invoice.journal_id) }}">{{ invoice.journal_id }}</a>{% if invoice.reversal_id %} &middot; {{ t('reverse') }}: <a href="{{ url('/journals/' ~ invoice.reversal_id) }}">{{ invoice.reversal_id }}</a>{% endif %}</p>
+{% elseif user.role != 'reader' %}<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="issue"><button>{{ t('issue_invoice') }}</button></form>{% endif %}
+{% endif %}
+{% endblock %}

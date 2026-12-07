@@ -14,16 +14,19 @@
     <nav aria-label="{{ t('app') }}">
         {% for item in [
             {path: '/', key: 'home', icon: 'journal-text'},
+            {path: '/invoices', key: 'invoices', icon: 'receipt'},
             {path: '/accounts', key: 'accounts', icon: 'grid'},
             {path: '/reports', key: 'reports', icon: 'bar-chart-line'},
             {path: '/rates', key: 'rates', icon: 'currency-exchange'},
             {path: '/fx', key: 'fx', icon: 'arrow-left-right'}
         ] %}
-        {% set active = current_path == item.path or (item.path == '/' and current_path starts with '/journals/') %}
+        {% if item.path != '/invoices' or (company.sales_enabled is defined and company.sales_enabled) %}
+        {% set active = current_path == item.path or (item.path == '/' and current_path starts with '/journals/') or (item.path == '/invoices' and current_path starts with '/invoices/') %}
         <a href="{{ url(item.path) }}"{% if active %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
+        {% endif %}
         {% endfor %}
         {% if user.role == 'admin' %}
-        <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
+        <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
         {% else %}
         <a href="{{ url('/audit') }}"{% if current_path == '/audit' %} aria-current="page"{% endif %}>{{ icons.icon('shield-check') }} <span>{{ t('audit') }}</span></a>
         {% endif %}
@@ -41,11 +44,12 @@
     {% elseif updates and updates.error %}
     <aside class="update-notice update-notice-error" role="status">{{ icons.icon('exclamation-triangle') }} <span>{{ t('update_check_error') }}</span> <a href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a></aside>
     {% endif %}
-    {% if user and user.role == 'admin' and current_path in ['/admin', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %}
+    {% if user and user.role == 'admin' and current_path in ['/admin', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %}
     <nav class="admin-nav" aria-label="{{ t('admin') }}">
         {% for item in [
             {path: '/admin', key: 'admin_overview'},
             {path: '/settings', key: 'settings'},
+            {path: '/admin/modules', key: 'modules'},
             {path: '/users', key: 'users'},
             {path: '/periods', key: 'periods'},
             {path: '/audit', key: 'audit'},

@@ -1,0 +1,16 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('modules') }}</h1>
+<h2>{{ t('sales_module') }}</h2>
+<p>{{ t('sales_module_help') }}</p>
+{% if company.sales_enabled is defined %}
+<form method="post">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('status') }}<select name="sales_enabled">
+        <option value="1" {{ company.sales_enabled ? 'selected' : '' }}>{{ t('module_enabled') }}</option>
+        <option value="0" {{ not company.sales_enabled ? 'selected' : '' }}>{{ t('module_disabled') }}</option>
+    </select></label>
+    <button>{{ t('save') }}</button>
+</form>
+{% else %}<p role="status">{{ t('module_upgrade_required') }}</p>{% endif %}
+{% endblock %}
