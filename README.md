@@ -11,6 +11,8 @@ or certified accounting/tax software for any jurisdiction.
 - Accrual double-entry drafts, atomic posting, opening balances, linked reversals,
   period locks, and an application audit trail.
 - Base-currency invoice drafts and issuance to chosen receivable and income accounts.
+- Manual money accounts for real or virtual balances, money in and out,
+  starting balances, and transfers. No bank connection is made.
 - An administrator-controlled Sales module; disabling it preserves documents
   and posted ledger entries.
 - Multi-currency journals, immutable historical applied rates, monetary positions,

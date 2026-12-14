@@ -4,6 +4,8 @@
 <p role="alert">{{ error }}</p>
 {% if current_path == '/install' %}
 <a href="{{ url('/install') }}">{{ t('back_install') }}</a>
+{% elseif current_path == '/money' %}
+<a href="{{ url('/money') }}">{{ t('back_money') }}</a>
 {% else %}
 <a href="{{ url('/') }}">{{ t('back') }}</a>
 {% endif %}

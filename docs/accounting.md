@@ -32,6 +32,18 @@ stricter safeguard than freezing only posted entries. Account category,
 currency, and parent relationships are fixed after creation in this release;
 names and active status can be edited. Accounts are not deleted.
 
+## Money accounts
+
+The Money screen tracks any number of separate real or virtual accounts for
+the installed company, in its base currency. These are manual records, not bank
+connections. Each account starts at zero; a starting balance can be recorded
+once before other posted activity, against an equity account. Money in posts
+against an income category, money out against an expense category, and moving
+money between accounts does not create income or expense. Each action creates
+a balanced posted journal; period locks, permissions, idempotency, and normal
+reversal rules apply. Balances include all posted entries, even future dates.
+Invoice payments and matching are not tracked by this workflow.
+
 ## Invoices
 
 The Sales module is enabled by default and can be disabled or re-enabled by an

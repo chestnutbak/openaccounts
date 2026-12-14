@@ -17,7 +17,7 @@ final class InstallerHttpTest extends TestCase
     private PDO $db;
     private string $storage;
     /** @var list<string> */
-    private const TABLES = ['invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'];
+    private const TABLES = ['money_accounts', 'invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'];
 
     protected function setUp(): void
     {

@@ -26,10 +26,17 @@ final class Installer
         $version = $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
         if ($version !== false) {
             $target = Migrations::target(dirname(dirname($this->schemaFile)));
-            if ((int) $version === 1 && $target === 2) {
+            if ((int) $version === 1 && in_array($target, [2, 3], true)) {
                 $tables = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('invoices', 'invoice_lines')")->fetchColumn();
                 $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'sales_enabled'")->fetchColumn();
-                if ((int) $tables === 0 && (int) $columns === 0) {
+                $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
+                if ((int) $tables === 0 && (int) $columns === 0 && (int) $money === 0) {
+                    return true;
+                }
+            }
+            if ((int) $version === 2 && $target === 3) {
+                $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
+                if ((int) $money === 0) {
                     return true;
                 }
             }
@@ -78,7 +85,7 @@ final class Installer
                 throw new AccountingError('Installation is already complete.');
             }
             $tables = $this->db->query('SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchAll(PDO::FETCH_COLUMN);
-            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines']) !== []) {
+            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines', 'money_accounts']) !== []) {
                 throw new AccountingError('Installation requires a dedicated database without unrelated tables.');
             }
             $sql = file_get_contents($this->schemaFile);

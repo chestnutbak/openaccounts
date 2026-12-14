@@ -14,17 +14,27 @@
     <nav aria-label="{{ t('app') }}">
         {% for item in [
             {path: '/', key: 'home', icon: 'journal-text'},
+            {path: '/money', key: 'money', icon: 'wallet2'},
             {path: '/invoices', key: 'invoices', icon: 'receipt'},
-            {path: '/accounts', key: 'accounts', icon: 'grid'},
-            {path: '/reports', key: 'reports', icon: 'bar-chart-line'},
-            {path: '/rates', key: 'rates', icon: 'currency-exchange'},
-            {path: '/fx', key: 'fx', icon: 'arrow-left-right'}
+            {path: '/reports', key: 'reports', icon: 'bar-chart-line'}
         ] %}
         {% if item.path != '/invoices' or (company.sales_enabled is defined and company.sales_enabled) %}
         {% set active = current_path == item.path or (item.path == '/' and current_path starts with '/journals/') or (item.path == '/invoices' and current_path starts with '/invoices/') %}
         <a href="{{ url(item.path) }}"{% if active %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
         {% endif %}
         {% endfor %}
+        <details class="more-tools">
+            <summary>{{ t('more_tools') }}</summary>
+            <div>
+                {% for item in [
+                    {path: '/accounts', key: 'accounts', icon: 'grid'},
+                    {path: '/rates', key: 'rates', icon: 'currency-exchange'},
+                    {path: '/fx', key: 'fx', icon: 'arrow-left-right'}
+                ] %}
+                <a href="{{ url(item.path) }}"{% if current_path == item.path %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
+                {% endfor %}
+            </div>
+        </details>
         {% if user.role == 'admin' %}
         <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
         {% else %}

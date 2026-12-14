@@ -1,0 +1,36 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('money') }}</h1>
+<p>{{ t('money_intro') }} {{ t('money_limit') }}</p>
+<h2>{{ t('money_accounts') }}</h2>
+<p>{{ t('money_balance_help') }}</p>
+<div class="scroll"><table><thead><tr><th>{{ t('money_name') }}</th><th>{{ t('money_balance') }}</th></tr></thead><tbody>
+{% for account in money_accounts %}<tr><td>{{ account.name }}{% if not account.active %} ({{ t('inactive') }}){% endif %}</td><td>{{ account.balance|money(company.base_currency) }}</td></tr>
+{% else %}<tr><td colspan="2">{{ t('money_empty') }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% if user.role != 'reader' %}
+<details{% if not money_accounts %} open{% endif %}><summary>{{ t('add_money_account') }}</summary>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="add_account">
+<label>{{ t('money_name') }}<input name="name" maxlength="160" required></label><p>{{ t('money_name_help') }}</p><button>{{ t('add_money_account') }}</button></form></details>
+{% if money_accounts %}
+{% for kind in ['in', 'out', 'transfer', 'opening'] %}
+<details><summary>{{ t('money_' ~ kind) }}</summary>
+{% if kind == 'opening' %}<p>{{ t('money_opening_help') }}</p>{% endif %}
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+<input type="hidden" name="action" value="{{ kind }}">
+<label>{{ t('money_choose') }}<select name="account" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t(kind == 'transfer' ? 'money_to' : 'money_category') }}<select name="other" required><option value="">{{ t('select') }}</option>
+{% if kind == 'transfer' %}{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}
+{% else %}{% for account in accounts %}{% if account.active and not account.is_group and account.category == (kind == 'in' ? 'income' : (kind == 'opening' ? 'equity' : 'expense')) %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}{% endif %}
+</select></label>
+<label>{{ t('date') }}<input type="date" name="date" value="{{ today }}" required></label>
+<label>{{ t('description') }}<input name="description" maxlength="255" required></label>
+<label>{{ t('amount') }} ({{ company.base_currency }})<input name="amount" inputmode="decimal" required></label>
+<p>{{ t('decimal_help') }} {{ separator }}</p><button>{{ t('money_record') }}</button></form></details>
+{% endfor %}{% endif %}{% endif %}
+<h2>{{ t('money_history') }}</h2>
+<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('money_choose') }}</th><th>{{ t('description') }}</th><th>{{ t('money_in') }}</th><th>{{ t('money_out') }}</th></tr></thead><tbody>
+{% for item in history %}<tr><td>{{ item.entry_date }}</td><td>{{ item.name }}</td><td><a href="{{ url('/journals/' ~ item.id) }}">{{ item.description }}</a></td><td>{{ item.side == 'debit' ? item.base_amount|money(company.base_currency) : '' }}</td><td>{{ item.side == 'credit' ? item.base_amount|money(company.base_currency) : '' }}</td></tr>
+{% else %}<tr><td colspan="5">{{ t('money_no_activity') }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

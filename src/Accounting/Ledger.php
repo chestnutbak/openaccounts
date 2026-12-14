@@ -162,8 +162,10 @@ final class Ledger
                 $hasJournals = (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn() > 0;
                 $hasInvoices = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 2
                     && (int) $this->db->query('SELECT COUNT(*) FROM invoices')->fetchColumn() > 0;
-                if ($hasJournals || $hasInvoices) {
-                    throw new AccountingError('Base currency cannot change once journals or invoices exist.');
+                $hasMoneyAccounts = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 3
+                    && (int) $this->db->query('SELECT COUNT(*) FROM money_accounts')->fetchColumn() > 0;
+                if ($hasJournals || $hasInvoices || $hasMoneyAccounts) {
+                    throw new AccountingError('Base currency cannot change once journals or invoices exist or money accounts are created.');
                 }
             }
             $this->db->prepare('UPDATE company SET name = ?, base_currency = ?, locale = ?, timezone = ?, fiscal_start = ? WHERE id = 1')->execute([$name, $currency, $locale, $timezone, $fiscal]);
@@ -279,6 +281,83 @@ final class Ledger
     private function digest(array $data): string
     {
         return hash('sha256', json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    /** @return list<array<string, mixed>> */
+    public function moneyAccounts(): array
+    {
+        return $this->db->query("SELECT a.id, a.name, a.active, COALESCE(SUM(CASE WHEN j.status = 'posted' THEN CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END ELSE 0 END), 0) AS balance FROM money_accounts m JOIN accounts a ON a.id = m.account_id LEFT JOIN journal_lines l ON l.account_id = a.id LEFT JOIN journals j ON j.id = l.journal_id GROUP BY a.id, a.name, a.active ORDER BY a.name, a.id")->fetchAll();
+    }
+
+    public function addMoneyAccount(int $actor, string $name, string $key): int
+    {
+        return $this->write($actor, function () use ($actor, $name, $key): int {
+            $this->key($key);
+            $name = trim($name);
+            if ($name === '' || mb_strlen($name) > 160) {
+                throw new AccountingError('Enter an account name of up to 160 characters.');
+            }
+            $digest = $this->digest([$name]);
+            $existing = $this->db->prepare('SELECT account_id, created_by, request_digest FROM money_accounts WHERE request_key = ?');
+            $existing->execute([$key]);
+            $row = $existing->fetch();
+            if ($row) {
+                if ((int) $row['created_by'] !== $actor || !hash_equals($row['request_digest'], $digest)) {
+                    throw new AccountingError('Request identifier was already used for a different account.');
+                }
+                return (int) $row['account_id'];
+            }
+            $code = 'M'.bin2hex(random_bytes(12));
+            $this->db->prepare("INSERT INTO accounts (code, name, category, currency) VALUES (?, ?, 'asset', ?)")->execute([$code, $name, $this->company()['base_currency']]);
+            $id = (int) $this->db->lastInsertId();
+            $this->db->prepare('INSERT INTO money_accounts (account_id, request_key, request_digest, created_by) VALUES (?, ?, ?, ?)')->execute([$id, $key, $digest, $actor]);
+            Database::audit($this->db, $actor, 'money.account_created', ['account' => $id]);
+            return $id;
+        });
+    }
+
+    public function recordMoney(int $actor, string $kind, int $accountId, int $otherId, string $date, string $description, string $amount, string $key): int
+    {
+        return $this->write($actor, function () use ($actor, $kind, $accountId, $otherId, $date, $description, $amount, $key): int {
+            $digest = $this->digest(['money', $kind, $accountId, $otherId, $date, $description, $amount]);
+            $existing = $this->existing($key, $actor, $digest);
+            if ($existing !== null) {
+                return (int) $existing['id'];
+            }
+            if (!in_array($kind, ['in', 'out', 'transfer', 'opening'], true) || $accountId === $otherId || trim($description) === '' || mb_strlen($description) > 255) {
+                throw new AccountingError('Choose different accounts and enter a description.');
+            }
+            $statement = $this->db->prepare('SELECT COUNT(*) FROM money_accounts WHERE account_id = ?');
+            $statement->execute([$accountId]);
+            if ((int) $statement->fetchColumn() !== 1) {
+                throw new AccountingError('Choose a money account.');
+            }
+            if ($kind === 'opening') {
+                $activity = $this->db->prepare("SELECT COUNT(*) FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = ? AND j.status = 'posted'");
+                $activity->execute([$accountId]);
+                if ((int) $activity->fetchColumn() !== 0) {
+                    throw new AccountingError('A starting balance can only be added before other activity in this account.');
+                }
+            }
+            $other = $this->account($otherId);
+            if ($kind === 'transfer') {
+                $destination = $this->db->prepare('SELECT COUNT(*) FROM money_accounts WHERE account_id = ?');
+                $destination->execute([$otherId]);
+                if ((int) $destination->fetchColumn() !== 1) {
+                    throw new AccountingError('Choose another money account.');
+                }
+            } elseif ($other['category'] !== match ($kind) {
+                'in' => 'income', 'out' => 'expense', 'opening' => 'equity'
+            } || $other['currency'] !== null) {
+                throw new AccountingError('Choose an appropriate active category for this transaction.');
+            }
+            $currency = $this->company()['base_currency'];
+            $input = [
+                ['account' => $accountId, 'side' => in_array($kind, ['in', 'opening'], true) ? 'debit' : 'credit', 'currency' => $currency, 'amount' => $amount, 'rate' => '1'],
+                ['account' => $otherId, 'side' => in_array($kind, ['in', 'opening'], true) ? 'credit' : 'debit', 'currency' => $currency, 'amount' => $amount, 'rate' => '1'],
+            ];
+            return $this->createPosted($actor, $date, trim($description), 'normal', $key, $digest, $this->normalLines($input), ['money_workflow' => $kind]);
+        });
     }
 
     /** @return list<array<string, mixed>> */

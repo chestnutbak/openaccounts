@@ -51,7 +51,7 @@ final class LedgerTest extends TestCase
     private function resetSchema(): void
     {
         $this->db->exec('SET FOREIGN_KEY_CHECKS = 0');
-        foreach (['invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
+        foreach (['money_accounts', 'invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
             $this->db->exec('DROP TABLE IF EXISTS '.$table);
         }
         $this->db->exec('SET FOREIGN_KEY_CHECKS = 1');
@@ -102,6 +102,101 @@ final class LedgerTest extends TestCase
         self::assertTrue(BigDecimal::of($report['equation'])->isZero());
         self::assertCount(10, $report['accounts']);
         self::assertSame('1', (string) $this->db->query("SELECT COUNT(*) FROM audit_events WHERE action = 'journal.posted'")->fetchColumn());
+    }
+
+    public function testMoneyAccountsTrackIncomeExpensesTransfersAndReversals(): void
+    {
+        $key = bin2hex(random_bytes(32));
+        $first = $this->ledger->addMoneyAccount(1, 'Checking', $key);
+        self::assertSame($first, $this->ledger->addMoneyAccount(1, 'Checking', $key));
+        try {
+            $this->ledger->addMoneyAccount(1, 'Different account', $key);
+            self::fail('An account creation key cannot be reused for other data.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('different account', $e->getMessage());
+        }
+        $second = $this->ledger->addMoneyAccount(1, 'Virtual wallet', bin2hex(random_bytes(32)));
+        $this->ledger->recordMoney(1, 'opening', $first, $this->accounts['3000'], '2025-12-31', 'Starting balance', '10', bin2hex(random_bytes(32)));
+        $key = bin2hex(random_bytes(32));
+        $in = $this->ledger->recordMoney(1, 'in', $first, $this->accounts['4000'], '2026-01-01', 'Sale', '100', $key);
+        self::assertSame($in, $this->ledger->recordMoney(1, 'in', $first, $this->accounts['4000'], '2026-01-01', 'Sale', '100', $key));
+        try {
+            $this->ledger->recordMoney(1, 'in', $first, $this->accounts['4000'], '2026-01-01', 'Sale', '200', $key);
+            self::fail('A transaction key cannot be reused for a different amount.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('different journal data', $e->getMessage());
+        }
+        $this->ledger->recordMoney(1, 'transfer', $first, $second, '2026-01-02', 'Move money', '30', bin2hex(random_bytes(32)));
+        $expense = $this->ledger->recordMoney(1, 'out', $second, $this->accounts['5000'], '2026-01-03', 'Supplies', '10', bin2hex(random_bytes(32)));
+        $balances = array_column($this->ledger->moneyAccounts(), 'balance', 'id');
+        self::assertTrue(BigDecimal::of($balances[$first])->isEqualTo('80'));
+        self::assertTrue(BigDecimal::of($balances[$second])->isEqualTo('20'));
+        $report = (new Reports($this->db))->financial('2026-01-01', '2026-12-31');
+        self::assertTrue(BigDecimal::of($report['income'])->isEqualTo('100'));
+        self::assertTrue(BigDecimal::of($report['expenses'])->isEqualTo('10'));
+        $this->ledger->reverse(1, $expense, '2026-01-04', bin2hex(random_bytes(32)));
+        $balances = array_column($this->ledger->moneyAccounts(), 'balance', 'id');
+        self::assertTrue(BigDecimal::of($balances[$second])->isEqualTo('30'));
+    }
+
+    public function testMoneyTransactionsRespectLocksPermissionsAndValidation(): void
+    {
+        $first = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $this->ledger->recordMoney(1, 'opening', $first, $this->accounts['3000'], '2025-12-31', 'Starting balance', '10', bin2hex(random_bytes(32)));
+        try {
+            $this->ledger->recordMoney(1, 'opening', $first, $this->accounts['3000'], '2025-12-31', 'Again', '10', bin2hex(random_bytes(32)));
+            self::fail('Starting balance must not be added twice.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('before other activity', $e->getMessage());
+        }
+        try {
+            $this->ledger->recordMoney(1, 'transfer', $first, $first, '2026-01-01', 'Move', '10', bin2hex(random_bytes(32)));
+            self::fail('Self transfers must be rejected.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('different accounts', $e->getMessage());
+        }
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', true);
+        try {
+            $this->ledger->recordMoney(1, 'in', $first, $this->accounts['4000'], '2026-01-01', 'Sale', '10', bin2hex(random_bytes(32)));
+            self::fail('Locked periods must block money transactions.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('locked', $e->getMessage());
+        }
+        self::assertSame(1, (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn());
+        $reader = $this->ledger->addUser(1, 'Reader', 'money-reader@example.test', 'fixture-password-only', 'reader');
+        $this->expectException(AccountingError::class);
+        $this->ledger->addMoneyAccount($reader, 'Denied', bin2hex(random_bytes(32)));
+    }
+
+    public function testMoneyScreenSupportsSimpleEntryAndReadOnlyUsers(): void
+    {
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $page = $app->handle($factory->createServerRequest('GET', 'http://localhost/money'), new Response());
+        self::assertSame(200, $page->getStatusCode());
+        self::assertStringContainsString('Nothing connects to your bank', (string) $page->getBody());
+        $post = $factory->createServerRequest('POST', 'http://localhost/money')->withParsedBody(['csrf' => $_SESSION['csrf'], 'action' => 'add_account', 'name' => 'Checking', 'request_key' => bin2hex(random_bytes(32))]);
+        self::assertSame(303, $app->handle($post, new Response())->getStatusCode());
+        $page = $app->handle($factory->createServerRequest('GET', 'http://localhost/money'), new Response());
+        self::assertStringContainsString('Money in', (string) $page->getBody());
+        self::assertStringContainsString('Checking', (string) $page->getBody());
+        $_SESSION['user'] = $this->ledger->addUser(1, 'Reader', 'money-http-reader@example.test', 'fixture-password-only', 'reader');
+        self::assertSame(403, $app->handle($post, new Response())->getStatusCode());
+    }
+
+    public function testMoneyMigrationPreservesExistingRecords(): void
+    {
+        $journal = $this->posted([$this->line($this->accounts['1000'], 'debit', '10'), $this->line($this->accounts['4000'], 'credit', '10')]);
+        $this->db->exec('DROP TABLE money_accounts');
+        $this->db->exec('UPDATE installation SET schema_version = 2 WHERE id = 1');
+        self::assertTrue($this->installer->installed());
+        $app = $this->application();
+        $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/money');
+        self::assertSame(503, $app->handle($request, new Response())->getStatusCode());
+        Migrations::run($this->db, dirname(__DIR__, 2).'/database');
+        self::assertSame(3, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame('posted', $this->ledger->journal($journal)['status']);
+        self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
     }
 
     public function testUnbalancedJournalFailsWithoutPartialPosting(): void
@@ -351,6 +446,7 @@ final class LedgerTest extends TestCase
     public function testInvoiceMigrationPreservesLegacyLedgerAndGatesFeature(): void
     {
         $journal = $this->posted([$this->line($this->accounts['1000'], 'debit', '10'), $this->line($this->accounts['4000'], 'credit', '10')]);
+        $this->db->exec('DROP TABLE money_accounts');
         $this->db->exec('DROP TABLE invoice_lines');
         $this->db->exec('DROP TABLE invoices');
         $this->db->exec('ALTER TABLE company DROP COLUMN sales_enabled');
@@ -368,7 +464,7 @@ final class LedgerTest extends TestCase
         }
         $this->db->exec('DROP TABLE invoices');
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(2, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(3, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertSame('posted', $this->ledger->journal($journal)['status']);
         self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
     }

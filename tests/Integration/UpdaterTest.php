@@ -42,6 +42,7 @@ final class UpdaterTest extends TestCase
         $this->dropTables($this->source);
         $installer = new Installer($this->source, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
         $installer->install(['token' => str_repeat('a', 64), 'company' => 'Update fixture', 'currency' => 'USD', 'email' => 'admin@example.test', 'password' => 'fixture-password-only', 'locale' => 'en', 'timezone' => 'UTC', 'fiscal_start' => '01-01']);
+        $this->source->exec('DROP TABLE money_accounts');
         $this->source->exec('DROP TABLE invoice_lines');
         $this->source->exec('DROP TABLE invoices');
         $this->source->exec('ALTER TABLE company DROP COLUMN sales_enabled');

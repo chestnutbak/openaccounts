@@ -2,6 +2,8 @@
 {% import 'icons.twig' as icons %}
 {% block content %}
 <h1>{{ t('home') }}</h1>
+<p>{{ t('home_intro') }}</p>
+<p><a class="button" href="{{ url('/money') }}">{{ icons.icon('wallet2') }} {{ t('manage_money') }}</a></p>
 <section aria-labelledby="financial-summary-heading">
     <h2 id="financial-summary-heading">{{ t('financial_summary') }}</h2>
     <p>{{ t('financial_summary_help') }} {{ summary_end }} &middot; {{ t('profit_period') }}: {{ summary_start }} &ndash; {{ summary_end }}</p>

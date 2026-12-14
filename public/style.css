@@ -7,6 +7,12 @@ header a { color: white; }
 header nav { display: flex; flex-wrap: wrap; gap: .2rem; flex: 1; }
 header nav a { display: inline-flex; align-items: center; gap: .4rem; border-radius: .35rem; padding: .5rem .65rem; color: #e4ecf1; font-size: .9rem; text-decoration: none; }
 header nav a:hover, header nav a[aria-current] { color: white; background: #315064; }
+.more-tools { position: relative; }
+.more-tools summary { cursor: pointer; padding: .5rem .65rem; border-radius: .35rem; color: #e4ecf1; font-size: .9rem; }
+.more-tools summary:hover, .more-tools[open] summary { background: #315064; color: white; }
+.more-tools > div { position: absolute; z-index: 2; min-width: 13rem; padding: .25rem; border-radius: .35rem; background: #172635; box-shadow: 0 4px 14px #17263555; }
+.more-tools > div a { display: flex; }
+summary:focus-visible { outline: 3px solid #e99b26; outline-offset: 2px; }
 .icon { display: inline-flex; flex: none; vertical-align: -.12em; align-items: center; justify-content: center; line-height: 1; }
 .icon svg { display: block; width: 1.1em; height: 1.1em; }
 .logout { margin: 0; }

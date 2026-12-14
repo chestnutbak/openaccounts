@@ -114,6 +114,8 @@ neither invoice table exists, but invoicing is unavailable until migration 2
 has completed through the verified update procedure. A partially created
 invoice schema or Sales setting is rejected. Do not apply migrations to a live database without
 a verified backup and the update maintenance procedure.
+Money accounts require schema version 3 and remain unavailable until the
+verified update procedure applies migration 3.
 If the repository's releases are private, configure `github_token` in the
 private configuration with a narrowly scoped, read-only GitHub token granting
 access to this repository's contents. Keep the token out of public files,

@@ -297,6 +297,21 @@ final class Application
                 'summary' => $this->reports->financial($start, $end), 'summary_start' => $start, 'summary_end' => $end,
             ]);
         }
+        if ($path === '/money') {
+            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 3) {
+                return $this->view($response, 'error', ['error' => 'Money accounts need a database update. Ask an administrator to follow the update and backup instructions.'], 503);
+            }
+            if ($post) {
+                if ($this->text($input, 'action') === 'add_account') {
+                    $this->ledger->addMoneyAccount($actor, $this->text($input, 'name'), $this->text($input, 'request_key'));
+                } else {
+                    $this->ledger->recordMoney($actor, $this->text($input, 'action'), $this->id($input, 'account'), $this->id($input, 'other'), $this->text($input, 'date'), $this->text($input, 'description'), $this->locale->parse($this->text($input, 'amount')), $this->text($input, 'request_key'));
+                }
+                return $this->redirect($response, '/money');
+            }
+            $history = $this->db->query("SELECT j.id, j.entry_date, j.description, a.name, l.side, l.base_amount FROM journals j JOIN journal_lines l ON l.journal_id = j.id JOIN money_accounts m ON m.account_id = l.account_id JOIN accounts a ON a.id = m.account_id WHERE j.status = 'posted' ORDER BY j.entry_date DESC, j.id DESC, l.id DESC LIMIT 100")->fetchAll();
+            return $this->view($response, 'money', ['money_accounts' => $this->ledger->moneyAccounts(), 'accounts' => $this->ledger->accounts(), 'history' => $history]);
+        }
         if ($path === '/invoices' || $path === '/invoices/new' || preg_match('#^/invoices/([1-9]\d*)$#D', $path, $matches)) {
             if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 2) {
                 return $this->view($response, 'error', ['error' => 'Invoicing requires the version 2 database migration. Use the documented update procedure with a verified backup.'], 503);
