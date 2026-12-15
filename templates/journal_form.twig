@@ -1,0 +1,23 @@
+{% import 'icons.twig' as icons %}
+{% import 'journal_rows.twig' as journal_form %}
+<form method="post" action="{{ journal ? url('/journals/' ~ journal.id) : url('/journals/new') }}" data-direct-submit data-journal-form data-base-currency="{{ company.base_currency }}" data-currency-symbol="{{ currency_symbol(company.base_currency) }}" data-decimal-separator="{{ separator }}" data-base-digits="{{ base_fraction_digits }}">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+<label>{{ t('date') }}{{ date_input('date', journal ? journal.entry_date : today) }}</label>
+<label>{{ t('description') }}<input name="description" value="{{ journal ? journal.description : '' }}" maxlength="255" required></label>
+<div class="scroll"><table><thead><tr><th>{{ t('account') }}</th><th>{{ t('side') }}</th>{% if company.foreign_currency_enabled|default(false) %}<th>{{ t('currency') }}</th>{% endif %}<th class="numeric">{{ t('amount') }}</th>{% if company.foreign_currency_enabled|default(false) %}<th class="numeric">{{ t('rate') }}</th>{% endif %}<th>{{ t('action') }}</th></tr></thead><tbody data-journal-lines>
+{% set row_count = journal ? max(2, journal.lines|length) : 2 %}
+{% for i in 0..(row_count - 1) %}
+{% set line = journal ? journal.lines[i] ?? null : null %}
+{{ journal_form.row(i, line, accounts, company, separator) }}
+{% endfor %}
+</tbody></table></div>
+<template data-journal-template>{{ journal_form.row('__INDEX__', null, accounts, company, separator) }}</template>
+<button type="button" class="button-secondary" data-add-line>{{ icons.icon('plus') }} {{ t('add_line') }}</button>
+<div class="journal-totals" role="status" aria-live="polite">
+<span>{{ t('total_debits') }}: <strong data-total-debits>&mdash;</strong></span>
+<span>{{ t('total_credits') }}: <strong data-total-credits>&mdash;</strong></span>
+<span>{{ t('out_of_balance') }}: <strong data-total-difference>&mdash;</strong></span>
+</div>
+<p>{{ t('journal_totals_help') }}</p>
+<div class="action-bar"><button class="button-primary" name="action" value="save_post" data-post-entry>{{ t('post_entry') }}</button></div>
+</form>

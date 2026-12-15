@@ -1,0 +1,23 @@
+{% import 'icons.twig' as icons %}
+<dialog class="modal dashboard-editor" id="dashboard-editor" aria-labelledby="dashboard-editor-title">
+<div class="dialog-heading"><h2 id="dashboard-editor-title">{{ t('dashboard_customize') }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+<p>{{ t('dashboard_editor_help') }}</p>
+<form id="dashboard-edit-form" method="post" action="{{ url('/home/dashboard') }}" data-dashboard-editor>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="save">
+<input type="hidden" name="return_period" value="{{ period }}"><input type="hidden" name="return_start" value="{{ summary_start }}"><input type="hidden" name="return_end" value="{{ summary_end }}">
+<div data-dashboard-list>
+{% for widget in widgets %}{% include 'dashboard_editor_row.twig' with {index: loop.index0} %}{% endfor %}
+</div>
+<div class="dashboard-add">
+<label>{{ t('dashboard_add_type') }} <select data-dashboard-type>{% for type in ['snapshot', 'spotlight', 'funds_accounts', 'categories', 'recent_activity', 'attention', 'upcoming'] %}<option value="{{ type }}">{{ t('dashboard_type_' ~ type) }}</option>{% endfor %}</select></label>
+<button type="button" class="button-secondary" data-dashboard-add>{{ t('dashboard_add') }}</button>
+</div>
+<noscript><p>{{ t('dashboard_javascript') }}</p></noscript>
+{% for type in ['snapshot', 'spotlight', 'funds_accounts', 'categories', 'recent_activity', 'attention', 'upcoming'] %}
+{% set prototype = {type: type, filters: type == 'snapshot' ? {metric_keys: ['cash_balance', 'period_income']} : (type == 'categories' ? {direction: 'expense'} : {})} %}
+<template data-dashboard-template="{{ type }}">{% include 'dashboard_editor_row.twig' with {widget: prototype, index: '__INDEX__'} %}</template>
+{% endfor %}
+</form>
+<form id="dashboard-reset-form" method="post" action="{{ url('/home/dashboard') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reset"><input type="hidden" name="return_period" value="{{ period }}"><input type="hidden" name="return_start" value="{{ summary_start }}"><input type="hidden" name="return_end" value="{{ summary_end }}"></form>
+<div class="modal-footer"><button type="submit" form="dashboard-reset-form" class="button-secondary">{{ t('dashboard_reset') }}</button><button type="submit" form="dashboard-edit-form" class="button-primary">{{ t('save') }}</button></div>
+</dialog>

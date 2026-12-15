@@ -1,0 +1,64 @@
+{% extends 'base.twig' %}
+{% block content %}
+<div class="page-heading"><h1>{{ t('import_title') }}</h1><p class="context-subtitle">{{ t('import_intro') }}</p></div>
+{% if stage == 'upload' %}
+<p>{{ t('import_limits') }}</p>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="inspect">
+<label>{{ t('import_file') }}<input type="file" name="workbook" accept=".xlsx,.xls" required></label>
+<button class="button-primary">{{ t('import_inspect') }}</button></form>
+{% elseif stage == 'mapping' %}
+<p>{{ t('import_mapping_help') }}</p>
+<form method="post" enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="preview"><input type="hidden" name="file_hash" value="{{ file_hash }}">
+<label>{{ t('money_choose') }}<select name="account" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}<option value="{{ account.id }}">{{ account.name }}</option>{% endfor %}</select></label>
+<label>{{ t('fund') }}<select name="fund" data-fund-account="account" required><option value="">{{ t('select') }}</option>{% for fund in funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}">{{ fund.name }} &mdash; {{ fund.account }}</option>{% endfor %}</select></label>
+<label>{{ t('import_income_category') }}<select name="income"><option value="">{{ t('select') }}</option>{% for category in categories %}{% if category.active and not category.is_group and category.category == 'income' and category.currency is null and money_category_visible(category) %}<option value="{{ category.id }}">{{ category.name }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t('import_expense_category') }}<select name="expense"><option value="">{{ t('select') }}</option>{% for category in categories %}{% if category.active and not category.is_group and category.category == 'expense' and category.currency is null and money_category_visible(category) %}<option value="{{ category.id }}">{{ category.name }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t('import_date_format') }}<select name="date_format"><option value="">{{ t('import_date_iso') }}</option><option value="dmy">{{ t('import_date_dmy') }}</option><option value="mdy">{{ t('import_date_mdy') }}</option><option value="ymd">{{ t('import_date_ymd') }}</option></select></label>
+{% for sheet in sheets %}
+<section><h2>{{ sheet.name }}</h2>
+<label><input type="checkbox" name="map[{{ sheet.index }}][selected]" value="1" {{ sheet.detected ? 'checked' : '' }}> {{ t('import_include_sheet') }}</label>
+<label>{{ t('import_header_row') }}<input type="number" min="1" name="map[{{ sheet.index }}][header]" value="{{ sheet.row }}" required></label>
+<label>{{ t('import_opening_balance') }}<input name="map[{{ sheet.index }}][opening]" inputmode="decimal"></label>
+{% for field in ['date', 'description', 'withdrawal', 'deposit', 'transfer', 'balance'] %}
+<label>{{ t('import_field.' ~ field) }}<select name="map[{{ sheet.index }}][{{ field }}]"><option value="">{{ t('import_not_mapped') }}</option>{% for column, heading in sheet.columns %}<option value="{{ column }}" {{ sheet.map[field]|default('') == column ? 'selected' : '' }}>{{ column }}{% if heading %} &mdash; {{ heading }}{% endif %}</option>{% endfor %}</select></label>
+{% endfor %}
+</section>
+{% endfor %}
+<label>{{ t('import_same_file') }}<input type="file" name="workbook" accept=".xlsx,.xls" required></label>
+<button class="button-primary">{{ t('import_preview') }}</button></form>
+{% elseif stage == 'preview' %}
+<p>{{ t('import_preview_help') }}</p>
+<p><strong>{{ t('money_choose') }}:</strong> {{ account_name }} &middot; <strong>{{ t('fund') }}:</strong> {{ fund_name }}{% if income_name %} &middot; <strong>{{ t('import_income_category') }}:</strong> {{ income_name }}{% endif %}{% if expense_name %} &middot; <strong>{{ t('import_expense_category') }}:</strong> {{ expense_name }}{% endif %}</p>
+<form method="post" enctype="multipart/form-data" data-direct-submit data-spreadsheet-import>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="commit"><input type="hidden" name="file_hash" value="{{ file_hash }}"><input type="hidden" name="preview_signature" value="{{ preview_signature }}">
+<input type="hidden" name="account" value="{{ account }}"><input type="hidden" name="fund" value="{{ fund }}"><input type="hidden" name="income" value="{{ income }}"><input type="hidden" name="expense" value="{{ expense }}"><input type="hidden" name="date_format" value="{{ date_format }}">
+{% for index, fields in mapping %}{% for field, value in fields %}<input type="hidden" name="map[{{ index }}][{{ field }}]" value="{{ value }}">{% endfor %}{% endfor %}
+{% for index, row in rows %}{% if row.balance_status in ['transfer_in', 'transfer_out'] %}<input type="hidden" name="transfer_checks[{{ index }}]" value="{{ row.balance_status|slice(9) }}">{% endif %}{% endfor %}
+<section aria-labelledby="import-attention"><h2 id="import-attention">{{ t('import_attention') }}</h2>
+{% if balance_errors %}<div role="alert"><p>{{ t('import_balance_errors') }}</p><ul>
+{% for row in rows %}{% if row.balance_status in ['mismatch', 'missing', 'no_start', 'sheet_mismatch'] %}<li>{{ row.sheet }}: {{ row.row }} &mdash; {{ row.description }}: {{ t('import_balance_status.' ~ row.balance_status) }}</li>{% endif %}{% endfor %}
+{% for row in skipped %}{% if row.reason == 'mismatch' %}<li>{{ row.sheet }}: {{ row.row }} &mdash; {{ row.description }}: {{ t('import_skipped.mismatch') }}</li>{% endif %}{% endfor %}
+</ul></div>{% endif %}
+{% if duplicates %}<h3>{{ t('import_possible_duplicates') }}</h3><ul>{% for index, row in rows %}{% if index in duplicates %}<li>{{ row.sheet }}: {{ row.row }} &mdash; {{ row.date|display_date }} &mdash; {{ row.description }} &mdash; {{ row.amount|money(company.base_currency) }}</li>{% endif %}{% endfor %}</ul>
+<label><input type="checkbox" name="confirm_duplicates" value="1" required> {{ t('import_confirm_duplicates') }}</label>{% endif %}
+{% if out_of_order %}<label><input type="checkbox" name="confirm_order" value="1" required> {{ t('import_confirm_order') }}</label>{% endif %}
+{% for index, row in rows %}{% if row.kind == 'transfer' %}
+<section data-import-transfer><h3>{{ t('import_transfer_details') }}: {{ row.sheet }}: {{ row.row }} &mdash; {{ row.description }} &mdash; {{ row.amount|money(company.base_currency) }}</h3>
+<label>{{ t('import_direction') }}<select name="transfers[{{ index }}][direction]" data-import-transfer-direction required><option value="">{{ t('select') }}</option><option value="in" {{ row.balance_status == 'transfer_in' ? 'selected' : '' }} {{ row.balance_status == 'transfer_out' ? 'disabled' : '' }}>{{ t('import_transfer_in')|replace({'%fund%': fund_name, '%account%': account_name}) }}</option><option value="out" {{ row.balance_status == 'transfer_out' ? 'selected' : '' }} {{ row.balance_status == 'transfer_in' ? 'disabled' : '' }}>{{ t('import_transfer_out')|replace({'%fund%': fund_name, '%account%': account_name}) }}</option></select></label>
+<label><span data-import-transfer-fund-label data-source-label="{{ t('import_source_fund') }}" data-destination-label="{{ t('import_destination_fund') }}" data-other-label="{{ t('import_other_fund') }}">{{ t(row.balance_status == 'transfer_in' ? 'import_source_fund' : (row.balance_status == 'transfer_out' ? 'import_destination_fund' : 'import_other_fund')) }}</span><select name="transfers[{{ index }}][fund]" required><option value="">{{ t('select') }}</option>{% for option in funds %}{% if option.id != fund %}<option value="{{ option.id }}">{{ option.name }} &mdash; {{ option.account }}</option>{% endif %}{% endfor %}</select></label></section>
+{% endif %}{% endfor %}
+<label>{{ t('import_same_file') }}<input type="file" name="workbook" accept=".xlsx,.xls" required></label>
+<button class="button-primary" {{ balance_errors ? 'disabled' : '' }}>{{ t('import_post') }}</button></section>
+<h2>{{ t('import_transaction_record') }}</h2>
+<div class="scroll"><table><thead><tr><th>{{ t('import_sheet_row') }}</th><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('import_type') }}</th><th class="numeric">{{ t('amount') }}</th><th class="numeric">{{ t('import_field.balance') }}</th><th>{{ t('import_balance_check') }}</th><th>{{ t('import_transfer_details') }}</th><th>{{ t('import_review') }}</th></tr></thead><tbody>
+{% for row in rows %}
+<tr><td>{{ row.sheet }}: {{ row.row }}</td><td>{{ row.date|display_date }}</td><td>{{ row.description }}</td><td>{{ t(row.kind == 'in' ? 'money_in' : (row.kind == 'out' ? 'money_out' : 'transfer')) }}</td><td class="numeric">{{ row.amount|money(company.base_currency) }}</td><td class="numeric">{{ row.balance }}</td><td>{{ t('import_balance_status.' ~ row.balance_status) }}</td>
+<td>{% if row.kind == 'transfer' %}{{ t('import_transfer_above') }}{% endif %}</td><td>{% if loop.index0 in duplicates %}{{ t('import_possible_duplicate') }}{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% if skipped %}<h2>{{ t('import_balance_rows') }}</h2><p>{{ t('import_balance_rows_help') }}</p><div class="scroll"><table><thead><tr><th>{{ t('import_sheet_row') }}</th><th>{{ t('description') }}</th><th class="numeric">{{ t('import_field.balance') }}</th><th>{{ t('import_review') }}</th></tr></thead><tbody>{% for row in skipped %}<tr><td>{{ row.sheet }}: {{ row.row }}</td><td>{{ row.description }}</td><td class="numeric">{{ row.balance }}</td><td>{{ t('import_skipped.' ~ row.reason) }}</td></tr>{% endfor %}</tbody></table></div>{% endif %}
+</form>
+{% endif %}
+{% endblock %}

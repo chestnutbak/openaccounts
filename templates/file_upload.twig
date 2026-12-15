@@ -1,0 +1,6 @@
+<label class="file-dropzone" data-file-dropzone>
+    <span>{{ t('upload_prompt') }}</span>
+    <small>{{ t('expense_receipt_image') }}</small>
+    <input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf" {% if required|default(false) %}required{% endif %}>
+</label>
+<div class="file-selection" data-file-selection hidden><span data-file-name></span><button type="button" class="button-secondary" data-file-clear>{{ t('remove') }}</button></div>

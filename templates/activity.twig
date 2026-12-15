@@ -1,0 +1,32 @@
+{% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
+{% block content %}
+<a class="breadcrumb" href="{{ url('/money') }}">{{ icons.icon('arrow-left') }} {{ t('activity_back') }}</a>
+<div class="page-heading"><h1>{{ t('all_activity') }}</h1></div>
+{% if user.role != 'reader' %}<div class="action-bar"><a class="button-primary" href="{{ url('/money?open=in') }}">{{ icons.icon('plus') }} {{ t('money_in') }}</a><a class="button-secondary" href="{{ url('/money?open=out') }}">{{ icons.icon('dash') }} {{ t('money_out') }}</a></div>{% endif %}
+<form method="get" action="{{ url('/activity')|split('?')|first }}" class="filter-toolbar" data-auto-submit>
+{% if '?' in url('/activity') %}<input type="hidden" name="route" value="/activity">{% endif %}
+<div class="period-control">
+{% if previous_month_url %}<a class="button-secondary period-step" href="{{ previous_month_url }}" aria-label="{{ t('previous_month') }}">{{ icons.icon('arrow-left') }}</a>{% endif %}
+<div class="period-selectors">{% set month_parts = month|split('-') %}
+{% if company.date_format|default('ymd') == 'ymd' %}<label>{{ t('date_year') }}<input type="number" name="year_choice" value="{{ month_parts[0] }}" min="1000" max="9999" required></label>{% endif %}
+<label>{{ t('activity_month') }}<select name="month_choice">{% for number in 1..12 %}{% set value = '%02d'|format(number) %}<option value="{{ value }}" {{ month_parts[1] == value ? 'selected' : '' }}>{{ value }}</option>{% endfor %}</select></label>
+{% if company.date_format|default('ymd') != 'ymd' %}<label>{{ t('date_year') }}<input type="number" name="year_choice" value="{{ month_parts[0] }}" min="1000" max="9999" required></label>{% endif %}</div>
+{% if next_month_url %}<a class="button-secondary period-step" href="{{ next_month_url }}" aria-label="{{ t('next_month') }}">{{ icons.icon('arrow-right') }}</a>{% endif %}
+</div>
+{% if money_accounts %}<label>{{ t('account') }}<select name="account"><option value="">{{ t('activity_all_accounts') }}</option>{% for account in money_accounts %}<option value="{{ account.id }}" {{ selected_account == account.id ? 'selected' : '' }}>{{ account.name }}{% if not account.active %} ({{ t('archived') }}){% endif %}</option>{% endfor %}</select></label>{% endif %}
+{% if funds %}<label>{{ t('fund') }}<select name="fund"><option value="">{{ t('activity_all_funds') }}</option>{% for fund in funds %}<option value="{{ fund.id }}" {{ selected_fund == fund.id ? 'selected' : '' }}>{{ fund.account ? fund.account ~ ' / ' : '' }}{{ fund.name }}{% if not fund.active %} ({{ t('archived') }}){% endif %}</option>{% endfor %}</select></label>{% endif %}
+<label>{{ t('search') }}<input type="search" name="search" value="{{ search }}" maxlength="160"></label>
+<noscript><button class="button-secondary">{{ t('show') }}</button></noscript>
+</form>
+<dl class="activity-summary" aria-label="{{ t('activity_summary') }}"><div><dt>{{ t('money_in') }}</dt><dd class="amount-positive">{{ summary.in|money(company.base_currency) }}</dd></div><div><dt>{{ t('money_out') }}</dt><dd class="amount-negative">{{ summary.out|money(company.base_currency) }}</dd></div><div><dt>{{ t('net_change') }}</dt><dd class="{{ summary.net > 0 ? 'amount-positive' : (summary.net < 0 ? 'amount-negative' : '') }}">{{ summary.net|money(company.base_currency) }}</dd></div></dl>
+<p class="context-subtitle">{{ t('activity_summary_help') }}</p>
+<div data-activity-feed data-load-error="{{ t('activity_load_error') }}">
+<section data-activity-batch data-month="{{ month }}"><h2 class="activity-month-heading">{{ month|display_month }}</h2>
+<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('account_fund') }}</th><th>{{ t('description') }}</th><th class="numeric">{{ t('amount') }}</th></tr></thead><tbody>
+{% for item in activities %}{% set signed = item.activity_type == 'fund_transfer' ? selected_fund is not null : (item.kind|default('') != 'journal' and (item.kind|default('') != 'transfer' or selected_account is not null or selected_fund is not null)) %}<tr><td>{{ item.entry_date|display_date }}</td><td>{{ item.account ?: '—' }}{% if item.fund %} / {{ item.fund }}{% endif %}</td><td><a data-transaction-url="{{ url('/transactions/' ~ item.activity_type ~ '/' ~ item.id) }}" href="{{ item.activity_type == 'journal' ? url('/journals/' ~ item.id) : url('/transactions/fund_transfer/' ~ item.id) }}">{{ item.description }}</a></td><td class="numeric {{ signed and item.amount > 0 ? 'amount-positive' : (signed and item.amount < 0 ? 'amount-negative' : '') }}">{{ item.amount is not null ? item.amount|money(company.base_currency) : '—' }}</td></tr>
+{% else %}<tr><td colspan="4">{{ t('money_no_activity') }}</td></tr>{% endfor %}
+</tbody></table></div>
+<div class="action-bar" data-activity-navigation>{% if previous_page_url %}<a class="button-secondary" href="{{ previous_page_url }}">{{ t('previous_page') }}</a>{% endif %}{% if next_page_url %}<a class="button-secondary" data-activity-next href="{{ next_page_url }}">{{ t(next_is_page ? 'next_page' : 'activity_older_month') }}</a>{% endif %}</div></section>
+</div>
+{% endblock %}

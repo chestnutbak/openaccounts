@@ -14,13 +14,15 @@ final class Auth
     {
     }
 
-    /** @return ?array{id: int, name: string, email: string, role: string} */
+    /** @return ?array{id: int, name: string, email: string, role: string, interface_language: string} */
     public function user(): ?array
     {
         if (!isset($_SESSION['user']) || !is_int($_SESSION['user'])) {
             return null;
         }
-        $statement = $this->db->prepare('SELECT id, name, email, role FROM users WHERE id = ?');
+        $schema = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
+        $language = $schema >= 12 ? 'interface_language' : "'en' AS interface_language";
+        $statement = $this->db->prepare("SELECT id, name, email, role, $language FROM users WHERE id = ?");
         $statement->execute([$_SESSION['user']]);
         return $statement->fetch() ?: null;
     }

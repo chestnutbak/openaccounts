@@ -1,0 +1,20 @@
+{% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
+{% block content %}
+<div class="page-heading"><h1>{{ t('bulk_money') }}</h1><p class="context-subtitle">{{ t('bulk_intro') }}</p></div>
+{% if user.role != 'reader' %}
+<noscript><p>{{ t('bulk_needs_javascript') }}</p></noscript>
+<form method="post" data-direct-save data-bulk-form>
+<p>{{ t('bulk_help') }}</p>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="bulk"><input type="hidden" name="entries" value="[]">
+<div class="scroll"><table><thead><tr><th>#</th><th>{{ t('date') }}</th><th>{{ t('money_choose') }}</th><th>{{ t('fund') }}</th><th>{{ t('category') }}</th><th class="numeric">{{ t('amount') }}</th><th>{{ t('memo') }}</th><th>{{ t('action') }}</th></tr></thead><tbody data-bulk-rows></tbody></table></div>
+<template data-bulk-template><tr><td data-bulk-number></td>
+<td>{{ date_input('', today, false, true) }}</td>
+<td><select data-bulk-field="account" aria-label="{{ t('money_choose') }}"><option value="">{{ t('select') }}</option>{% for account in money_accounts %}<option value="{{ account.id }}">{{ account.name }}</option>{% endfor %}</select></td>
+<td><select data-bulk-field="fund" aria-label="{{ t('fund') }}"><option value="">{{ t('select') }}</option>{% for fund in funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}">{{ fund.name }} &mdash; {{ fund.account }}</option>{% endfor %}</select></td>
+<td><select data-bulk-field="other" aria-label="{{ t('category') }}"><option value="">{{ t('select') }}</option>{% for account in accounts %}{% if account.active and not account.is_group and account.category in ['income', 'expense'] and money_category_visible(account) %}<option value="{{ account.id }}" data-category="{{ account.category }}">{{ account.name }} &mdash; {{ t('category.' ~ account.category) }}</option>{% endif %}{% endfor %}</select></td>
+<td class="numeric"><input data-bulk-field="amount" inputmode="decimal" aria-label="{{ t('amount') }}"></td><td><input data-bulk-field="description" maxlength="255" aria-label="{{ t('memo') }}"></td><td><button type="button" class="button-secondary" data-bulk-remove>{{ t('remove_line') }}</button></td></tr></template>
+<div class="action-bar"><button type="button" class="button-secondary" data-bulk-add>{{ icons.icon('plus') }} {{ t('add_line') }}</button><button class="button-primary">{{ t('post_bulk') }}</button></div>
+</form>
+{% endif %}
+{% endblock %}

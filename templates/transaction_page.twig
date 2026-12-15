@@ -1,0 +1,6 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('transaction_details') }}</h1>
+{% include 'transaction_detail.twig' %}
+<p><a href="{{ url('/activity') }}">{{ t('view_activity') }}</a></p>
+{% endblock %}

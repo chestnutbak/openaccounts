@@ -21,8 +21,8 @@ final class UpdaterTest extends TestCase
     private string $root;
     private string $storage;
     private string $stage;
-    /** @var resource */
-    private $lock;
+    /** @var resource|null */
+    private $lock = null;
 
     protected function setUp(): void
     {
@@ -42,9 +42,19 @@ final class UpdaterTest extends TestCase
         $this->dropTables($this->source);
         $installer = new Installer($this->source, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
         $installer->install(['token' => str_repeat('a', 64), 'company' => 'Update fixture', 'currency' => 'USD', 'email' => 'admin@example.test', 'password' => 'fixture-password-only', 'locale' => 'en', 'timezone' => 'UTC', 'fiscal_start' => '01-01']);
+        RoleSchema::legacy($this->source);
+        $this->source->exec('DROP TABLE user_fund_access, user_dashboard_preferences, correction_requests, expense_receipts, money_batches, money_conversions');
+        $this->source->exec('ALTER TABLE company DROP COLUMN corrections_enabled, DROP COLUMN date_format, DROP COLUMN time_format');
+        $this->source->exec('ALTER TABLE users DROP COLUMN onboarding_dismissed, DROP COLUMN interface_language');
+        $this->source->exec('DROP TABLE journal_account_funds');
+        $this->source->exec('DROP TABLE fund_transfers');
+        $this->source->exec('DROP TABLE money_drafts');
+        $this->source->exec('DROP TABLE journal_funds');
+        $this->source->exec('DROP TABLE funds');
         $this->source->exec('DROP TABLE money_accounts');
         $this->source->exec('DROP TABLE invoice_lines');
         $this->source->exec('DROP TABLE invoices');
+        $this->source->exec('ALTER TABLE company DROP COLUMN experience_mode, DROP COLUMN foreign_currency_enabled');
         $this->source->exec('ALTER TABLE company DROP COLUMN sales_enabled');
         $this->source->exec('UPDATE installation SET schema_version = 1 WHERE id = 1');
         $this->directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'openaccounts-update-test-'.bin2hex(random_bytes(12));
@@ -121,6 +131,9 @@ final class UpdaterTest extends TestCase
 
     protected function tearDown(): void
     {
+        if ($this->lock === null) {
+            return;
+        }
         flock($this->lock, LOCK_UN);
         fclose($this->lock);
         $this->dropTables($this->restore);

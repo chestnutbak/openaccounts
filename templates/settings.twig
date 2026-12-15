@@ -1,9 +1,17 @@
 {% extends 'base.twig' %}
 {% block content %}
 <h1>{{ t('settings') }}</h1><p>{{ t('settings_help') }}</p>
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" data-apply-target="settings"><input type="hidden" name="csrf" value="{{ csrf }}">
 {% for key in ['name','base_currency','locale','timezone','fiscal_start'] %}
 <label>{{ t(key) }}<input name="{{ key }}" value="{{ company[key] }}" required></label>
 {% endfor %}
-<button>{{ t('save') }}</button></form>
+{% if company.date_format is defined and company.time_format is defined %}
+<label>{{ t('date_format_setting') }}<select name="date_format">
+{% for format, label in {'ymd':'YYYY-MM-DD', 'dmy':'DD/MM/YYYY', 'mdy':'MM/DD/YYYY'} %}<option value="{{ format }}" {{ company.date_format == format ? 'selected' : '' }}>{{ label }}</option>{% endfor %}
+</select></label>
+<label>{{ t('time_format_setting') }}<select name="time_format">
+<option value="24h" {{ company.time_format == '24h' ? 'selected' : '' }}>{{ t('time_24h') }}</option><option value="12h" {{ company.time_format == '12h' ? 'selected' : '' }}>{{ t('time_12h') }}</option>
+</select></label>
+{% endif %}
+<button class="button-primary">{{ t('save') }}</button></form>
 {% endblock %}

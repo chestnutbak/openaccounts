@@ -1,12 +1,12 @@
 {% extends 'base.twig' %}
 {% block content %}
 <h1>{{ t('invoices') }}</h1>
-<p>{{ t('invoice_help') }}</p>
-{% if user.role != 'reader' %}<a class="button" href="{{ url('/invoices/new') }}">{{ t('new_invoice') }}</a>{% endif %}
+<p>{{ t('invoice_intro') }}</p>
+{% if user.role != 'reader' %}<a class="button-primary" href="{{ url('/invoices/new') }}">{{ t('new_invoice') }}</a>{% endif %}
 <div class="scroll"><table>
-<thead><tr><th>{{ t('invoice_number') }}</th><th>{{ t('customer') }}</th><th>{{ t('date') }}</th><th>{{ t('due_date') }}</th><th>{{ t('status') }}</th><th>{{ t('total') }}</th></tr></thead>
+<thead><tr><th>{{ t('invoice_number') }}</th><th>{{ t('customer') }}</th><th>{{ t('date') }}</th><th>{{ t('due_date') }}</th><th>{{ t('status') }}</th><th class="numeric">{{ t('total') }}</th></tr></thead>
 <tbody>{% for invoice in invoices %}
-<tr><td><a href="{{ url('/invoices/' ~ invoice.id) }}">{{ invoice.number }}</a></td><td>{{ invoice.customer }}</td><td>{{ invoice.invoice_date }}</td><td>{{ invoice.due_date }}</td><td>{{ t(invoice.reversal_id ? 'invoice_reversed' : (invoice.journal_id ? 'invoice_issued' : 'draft')) }}</td><td>{{ invoice.total|money(invoice.currency) }}</td></tr>
+<tr><td><a href="{{ url('/invoices/' ~ invoice.id) }}">{{ invoice.number }}</a></td><td>{{ invoice.customer }}</td><td>{{ invoice.invoice_date|display_date }}</td><td>{{ invoice.due_date|display_date }}</td><td><span class="status-pill {{ invoice.reversal_id ? 'status-pill-archived' : (invoice.journal_id ? 'status-pill-active' : '') }}">{{ t(invoice.reversal_id ? 'invoice_reversed' : (invoice.journal_id ? 'invoice_issued' : 'invoice_unissued')) }}</span></td><td class="numeric">{{ invoice.total|money(invoice.currency) }}</td></tr>
 {% else %}<tr><td colspan="6">{{ t('no_invoices') }}</td></tr>{% endfor %}</tbody>
 </table></div>
 {% endblock %}

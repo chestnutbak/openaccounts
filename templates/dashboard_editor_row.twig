@@ -1,0 +1,24 @@
+{% set prefix = 'widgets[' ~ index ~ ']' %}
+<fieldset class="dashboard-editor-row" data-dashboard-row>
+<legend>{{ t('dashboard_type_' ~ widget.type) }}</legend>
+<input type="hidden" name="{{ prefix }}[type]" value="{{ widget.type }}">
+<label><input type="checkbox" name="{{ prefix }}[visible]" value="1" checked> {{ t('dashboard_show_widget') }}</label>
+{% if widget.type == 'snapshot' %}
+<div class="dashboard-options"><span>{{ t('dashboard_choose_metrics') }}</span>
+{% for metric in ['cash_balance', 'general_fund_available', 'designated_funds_total', 'period_income', 'period_expenses', 'net_change', 'bank_fund_sync'] %}
+<label><input type="checkbox" name="{{ prefix }}[metrics][]" value="{{ metric }}" {{ metric in widget.filters.metric_keys ? 'checked' : '' }}> {{ t('dashboard_metric_' ~ metric) }}</label>{% endfor %}</div>
+{% elseif widget.type in ['spotlight', 'recent_activity'] %}
+{% set target = widget.filters.account_id is defined ? 'account:' ~ widget.filters.account_id : (widget.filters.fund_id is defined ? 'fund:' ~ widget.filters.fund_id : '') %}
+<label>{{ t('dashboard_target') }} <select name="{{ prefix }}[target]"><option value="">{{ t(widget.type == 'spotlight' ? 'dashboard_choose_target' : 'dashboard_all_targets') }}</option>
+{% set targets = [] %}{% for account in all_dashboard_accounts %}{% set targets = targets|merge(['account:' ~ account.id]) %}<option value="account:{{ account.id }}" {{ target == 'account:' ~ account.id ? 'selected' : '' }}>{{ t('dashboard_account') }}: {{ account.name }}{% if not account.active %} ({{ t('dashboard_archived') }}){% endif %}</option>{% endfor %}
+{% for fund in all_dashboard_funds %}{% set targets = targets|merge(['fund:' ~ fund.id]) %}<option value="fund:{{ fund.id }}" {{ target == 'fund:' ~ fund.id ? 'selected' : '' }}>{{ t('dashboard_fund') }}: {{ fund.name }}{% if fund.account %} &mdash; {{ fund.account }}{% endif %}{% if not fund.active %} ({{ t('dashboard_archived') }}){% endif %}</option>{% endfor %}
+{% if target and target not in targets %}<option value="{{ target }}" selected>{{ t('dashboard_missing_target') }}</option>{% endif %}</select></label>
+{% if widget.type == 'recent_activity' %}<label>{{ t('dashboard_limit') }} <select name="{{ prefix }}[limit]">{% for limit in 5..10 %}<option value="{{ limit }}" {{ widget.filters.limit|default(6) == limit ? 'selected' : '' }}>{{ limit }}</option>{% endfor %}</select></label>{% endif %}
+{% elseif widget.type == 'categories' %}
+<label>{{ t('dashboard_direction') }} <select name="{{ prefix }}[direction]"><option value="income" {{ widget.filters.direction == 'income' ? 'selected' : '' }}>{{ t('dashboard_income') }}</option><option value="expense" {{ widget.filters.direction == 'expense' ? 'selected' : '' }}>{{ t('dashboard_expense') }}</option></select></label>
+<label>{{ t('dashboard_fund') }} <select name="{{ prefix }}[fund_id]"><option value="">{{ t('dashboard_all_funds') }}</option>
+{% set fund_ids = [] %}{% for fund in all_dashboard_funds %}{% set fund_ids = fund_ids|merge([fund.id]) %}<option value="{{ fund.id }}" {{ widget.filters.fund_id|default(null) == fund.id ? 'selected' : '' }}>{{ fund.name }}{% if fund.account %} &mdash; {{ fund.account }}{% endif %}{% if not fund.active %} ({{ t('dashboard_archived') }}){% endif %}</option>{% endfor %}
+{% if widget.filters.fund_id is defined and widget.filters.fund_id not in fund_ids %}<option value="{{ widget.filters.fund_id }}" selected>{{ t('dashboard_missing_target') }}</option>{% endif %}</select></label>
+{% endif %}
+<div class="dashboard-order"><button type="button" data-dashboard-up>{{ t('dashboard_move_up') }}</button> <button type="button" data-dashboard-down>{{ t('dashboard_move_down') }}</button> <button type="button" data-dashboard-remove>{{ t('remove') }}</button></div>
+</fieldset>

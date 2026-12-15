@@ -1,0 +1,7 @@
+{% extends 'data_entry_base.twig' %}
+{% block content %}
+<h1>{{ t('dashboard_customize') }}</h1>
+{% if entry_preferences_invalid %}<p role="alert">{{ t('dashboard_corrupt') }}</p>{% endif %}
+{% include 'data_entry_dashboard_fields.twig' %}
+<p><a href="{{ url('/?period=' ~ period ~ '&start=' ~ start ~ '&end=' ~ end) }}">{{ t('back') }}</a></p>
+{% endblock %}

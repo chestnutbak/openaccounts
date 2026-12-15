@@ -2,13 +2,30 @@
 {% block content %}
 <h1>{{ t('users') }}</h1>
 <table><thead><tr><th>{{ t('name') }}</th><th>{{ t('email') }}</th><th>{{ t('role') }}</th></tr></thead><tbody>
-{% for person in users %}<tr><td>{{ person.name }}</td><td>{{ person.email }}</td><td>{{ t('role.' ~ person.role) }}</td></tr>{% endfor %}
+{% for person in users %}<tr><td>{{ person.name }}</td><td>{{ person.email }}</td><td>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="change_role"><input type="hidden" name="id" value="{{ person.id }}">
+<select name="role" aria-label="{{ t('role') }}: {{ person.name }}">{% for role in ['admin','accountant','reader']|merge(data_entry_available ? ['data_entry'] : []) %}<option value="{{ role }}"{% if role == person.role %} selected{% endif %}>{{ t('role.' ~ role) }}</option>{% endfor %}</select>
+<button type="submit">{{ t('change_role') }}</button></form></td></tr>{% endfor %}
 </tbody></table>
+{% if fund_assignments_available %}
+<h2>{{ t('staged_fund_assignments') }}</h2>
+<p>{{ t('staged_fund_assignments_notice') }}</p>
+{% for person in users %}
+<details><summary>{{ person.name }}</summary>
+<form method="post">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="stage_funds"><input type="hidden" name="id" value="{{ person.id }}">
+{% for fund in assignment_funds %}
+<label><input type="checkbox" name="funds[]" value="{{ fund.id }}"{% if fund.id in (fund_assignments[person.id]|default([])) %} checked{% endif %}> {{ fund.account }} — {{ fund.name }}</label>
+{% else %}<p>{{ t('no_designated_funds') }}</p>{% endfor %}
+<input type="hidden" name="complete" value="1"><button type="submit">{{ t('save') }}</button>
+</form></details>
+{% endfor %}
+{% endif %}
 <h2>{{ t('add_user') }}</h2>
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<form method="post" data-direct-save><input type="hidden" name="csrf" value="{{ csrf }}">
 <label>{{ t('name') }}<input name="name" required maxlength="160"></label>
 <label>{{ t('email') }}<input type="email" name="email" required></label>
+<label>{{ t('role') }}<select name="role">{% for role in ['accountant','reader','admin']|merge(data_entry_available ? ['data_entry'] : []) %}<option value="{{ role }}">{{ t('role.' ~ role) }}</option>{% endfor %}</select></label>
 <label>{{ t('password') }}<input type="password" name="password" required autocomplete="new-password" minlength="12" maxlength="72"></label>
-<label>{{ t('role') }}<select name="role">{% for role in ['accountant','reader','admin'] %}<option value="{{ role }}">{{ t('role.' ~ role) }}</option>{% endfor %}</select></label>
-<button>{{ t('save') }}</button></form>
+<button class="button-primary">{{ t('save') }}</button></form>
 {% endblock %}

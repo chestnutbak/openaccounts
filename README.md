@@ -6,23 +6,42 @@ or certified accounting/tax software for any jurisdiction.
 
 ## Included
 
-- Single company, local users, administrator/accountant/read-only roles.
+- Single company, local users, administrator, accountant, organization-wide read-only, and restricted data-entry roles.
 - Editable chart of accounts and grouping accounts.
-- Accrual double-entry drafts, atomic posting, opening balances, linked reversals,
+- Accrual double-entry, atomic posting, opening balances, linked reversals,
   period locks, and an application audit trail.
-- Base-currency invoice drafts and issuance to chosen receivable and income accounts.
+- Base-currency invoices and issuance to chosen receivable and income accounts.
 - Manual money accounts for real or virtual balances, money in and out,
   starting balances, and transfers. No bank connection is made.
+  Administrators add money accounts and funds in Administration.
+  Money forms record complete entries automatically; failed saves are retried
+  automatically. If a save still cannot be
+  confirmed, retry the same entry before making changes.
+- Organization settings, experience mode, and module settings are applied
+  automatically on field exit or Enter. Existing account and category edits
+  are opened from their rows and saved explicitly.
+  Complete new invoices, users, categories, accounts, rates, and periods save
+  on field exit or Enter. Bulk rows are recorded together when complete;
+  journals require Post Entry. Incomplete forms are not saved; check
+  them before leaving. Older unsaved information is preserved in a private,
+  read-only recovery view, but is never posted automatically.
+- Each fund belongs to one money account and designates its purpose. Transfers
+  can move money between accounts or redesignate it between funds. Fund balances
+  track money-account activity, not receivables or other non-cash assets.
+- Administrators manage categories and can archive empty accounts and funds or
+  convert between them. Bulk entry records up to 100 transactions atomically.
 - An administrator-controlled Sales module; disabling it preserves documents
   and posted ledger entries.
 - Multi-currency journals, immutable historical applied rates, monetary positions,
   and previewed FX settlement/revaluation journals.
 - Trial balance, general ledger, income statement, balance sheet, and CSV export.
-- Home-page snapshot of posted balances and current fiscal-year profit.
+- Home-page account and fund balances, recent activity, and period snapshots.
 - English UI catalog, locale-aware decimal display/input, and RTL layout hooks.
 - Guarded browser installation and optional CLI setup.
 - Administration hub for company settings, users, accounting periods, and audit
   history. Audit history remains available to non-admin users.
+- Administration offers Simple and Full Accounting experiences and an optional
+  foreign-currency display. These settings do not alter accounting records.
 - Administrator-facing GitHub release checks and guarded UI updates with
   backup verification and versioned migrations.
 
@@ -31,8 +50,8 @@ payroll, tax returns, and jurisdiction rule packs are not included.
 
 ## Requirements and setup
 
-PHP 8.3-8.5 with PDO MySQL, mbstring, intl, and session support. UI updates
-also require PHP's zip extension and HTTPS stream access.
+PHP 8.3-8.5 with PDO MySQL, mbstring, intl, GD, zip, XML, and session support.
+UI updates also require HTTPS stream access.
 MySQL 8.0.16+ or MariaDB 10.11+, with InnoDB, foreign keys, and strict decimal
 handling. A dedicated database and writable private storage are required.
 

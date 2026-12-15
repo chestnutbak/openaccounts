@@ -2,8 +2,10 @@
 
 ## Shared-host deployment
 
-1. Check PHP 8.3-8.5, PDO MySQL, mbstring, intl, sessions, and
+1. Check PHP 8.3-8.5, PDO MySQL, mbstring, intl, GD, zip, XML, sessions, and
    MySQL 8.0.16+ or MariaDB 10.11+. Use a dedicated database with InnoDB.
+   PDF export uses the bundled SIL Open Font License Sarabun fonts and needs
+   writable private storage for its font cache and temporary files.
 2. Obtain a published GitHub release's source archive,
    `release-dependencies.zip`, and `SHA256SUMS`. Verify both archive checksums
    before extraction. A checksum distributed by the same release detects
@@ -28,8 +30,16 @@
    reconciliation, and denial of subsequent installer access.
 
 No SSH, Composer, Node.js, Redis, queue daemon, or cron is required on the host.
+Each signed-in user can choose English or Thai from **Account → My profile**;
+this preference does not change the organization's number-format locale. User
+and organization names, accounting data, and some server validation messages
+remain in their original language.
 The host must permit private files outside the document root. A host that cannot
 do so is intentionally unsupported; deny rules alone are not a safe substitute.
+For Excel imports up to 5 MB, set PHP's `upload_max_filesize` to at least 5 MB
+and `post_max_size` above 5 MB to allow for form fields. Large imports may
+also need a request execution timeout of at least 120 seconds and 256 MB of
+PHP memory; configure the web server or proxy timeout accordingly.
 
 Apache rewrite configuration is provided. If the host rejects `Options`,
 remove that directive only after confirming directory listing is disabled by
@@ -116,6 +126,16 @@ invoice schema or Sales setting is rejected. Do not apply migrations to a live d
 a verified backup and the update maintenance procedure.
 Money accounts require schema version 3 and remain unavailable until the
 verified update procedure applies migration 3.
+Funds and account types require schema version 5. Existing money accounts and
+activity remain usable before migration. Once migrated, older accounts are
+shown as other accounts and undesignated activity is shown in General Fund.
+Correction review can be enabled in Administration > Modules after migration
+13. It defaults to disabled; existing correction requests remain available.
+Organization date and time formats require migration 14. Existing installations
+default to ISO dates and 24-hour time until an administrator changes them.
+For a disposable preview, setting `recovery_notice_enabled` to `false` in its
+private configuration hides the recovery banner without deleting the preserved
+information, which remains accessible at `/recovery`. The default is `true`.
 If the repository's releases are private, configure `github_token` in the
 private configuration with a narrowly scoped, read-only GitHub token granting
 access to this repository's contents. Keep the token out of public files,
@@ -171,7 +191,7 @@ or use an independently verified host backup and restore procedure.
 
 Use a least-privilege runtime database account after installation where the host
 allows it. Runtime needs SELECT/INSERT/UPDATE/DELETE; DELETE is needed only for
-editing draft lines. The application never deletes posted entries or audit
+editing unissued invoices and older unposted journal lines. The application never deletes posted entries or audit
 events. Separate schema privileges for future operator upgrades. Host/database
 administrators can alter database contents; application audit records do not
 provide cryptographic tamper evidence.

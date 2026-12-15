@@ -26,19 +26,149 @@ final class Installer
         $version = $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
         if ($version !== false) {
             $target = Migrations::target(dirname(dirname($this->schemaFile)));
-            if ((int) $version === 1 && in_array($target, [2, 3], true)) {
+            $fundTables = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('funds', 'journal_funds')")->fetchColumn();
+            $moneyType = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'money_accounts' AND column_name = 'account_type'")->fetchColumn();
+            $draftTable = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_drafts'")->fetchColumn();
+            if ($target >= 6 && (((int) $version < 6 && $draftTable !== 0) || ((int) $version >= 6 && $draftTable !== 1))) {
+                throw new \RuntimeException('The draft database migration is incomplete. Restore the verified backup.');
+            }
+            $fundActive = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'funds' AND column_name = 'active'")->fetchColumn();
+            $fundTransfers = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'fund_transfers'")->fetchColumn();
+            if ($target >= 7 && (((int) $version < 7 && ($fundActive !== 0 || $fundTransfers !== 0)) || ((int) $version >= 7 && ($fundActive !== 1 || $fundTransfers !== 1)))) {
+                throw new \RuntimeException('The fund archive migration is incomplete. Restore the verified backup.');
+            }
+            $fundOwner = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'funds' AND column_name IN ('account_id', 'is_default')")->fetchColumn();
+            $allocations = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'journal_account_funds'")->fetchColumn();
+            $onboarding = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'onboarding_dismissed'")->fetchColumn();
+            $conversions = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_conversions'")->fetchColumn();
+            $batches = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_batches'")->fetchColumn();
+            if ($target >= 8 && (((int) $version < 8 && ($fundOwner !== 0 || $allocations !== 0 || $onboarding !== 0 || $conversions !== 0 || $batches !== 0)) || ((int) $version >= 8 && ($fundOwner !== 2 || $allocations !== 1 || $onboarding !== 1 || $conversions !== 1 || $batches !== 1)))) {
+                throw new \RuntimeException('The account fund migration is incomplete. Restore the verified backup.');
+            }
+            $receipts = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'expense_receipts'")->fetchColumn();
+            if ($target >= 9 && (((int) $version < 9 && $receipts !== 0) || ((int) $version >= 9 && $receipts !== 1))) {
+                throw new \RuntimeException('The receipt migration is incomplete. Restore the verified backup.');
+            }
+            $corrections = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'correction_requests'")->fetchColumn();
+            if ($target >= 10 && (((int) $version < 10 && $corrections !== 0) || ((int) $version >= 10 && $corrections !== 1))) {
+                throw new \RuntimeException('The correction migration is incomplete. Restore the verified backup.');
+            }
+            $receiptRemoval = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'expense_receipts' AND column_name IN ('removed_at', 'removed_by')")->fetchColumn();
+            if ($target >= 11 && (((int) $version < 11 && $receiptRemoval !== 0) || ((int) $version >= 11 && $receiptRemoval !== 2))) {
+                throw new \RuntimeException('The receipt removal migration is incomplete. Restore the verified backup.');
+            }
+            $userLanguage = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'users' AND column_name = 'interface_language'")->fetchColumn();
+            if ($target >= 12 && (((int) $version < 12 && $userLanguage !== 0) || ((int) $version >= 12 && $userLanguage !== 1))) {
+                throw new \RuntimeException('The user language migration is incomplete. Restore the verified backup.');
+            }
+            $correctionSetting = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'corrections_enabled'")->fetchColumn();
+            if ($target >= 13 && (((int) $version < 13 && $correctionSetting !== 0) || ((int) $version >= 13 && $correctionSetting !== 1))) {
+                throw new \RuntimeException('The correction settings migration is incomplete. Restore the verified backup.');
+            }
+            $dateSettings = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('date_format', 'time_format')")->fetchColumn();
+            if ($target >= 14 && (((int) $version < 14 && $dateSettings !== 0) || ((int) $version >= 14 && $dateSettings !== 2))) {
+                throw new \RuntimeException('The date and time settings migration is incomplete. Restore the verified backup.');
+            }
+            $dashboardPreferences = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'user_dashboard_preferences'")->fetchColumn();
+            if ($target >= 15 && (((int) $version < 15 && $dashboardPreferences !== 0) || ((int) $version >= 15 && $dashboardPreferences !== 1))) {
+                throw new \RuntimeException('The dashboard preferences migration is incomplete. Restore the verified backup.');
+            }
+            $userFundAccess = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'user_fund_access'")->fetchColumn();
+            if ($target >= 16 && (((int) $version < 16 && $userFundAccess !== 0) || ((int) $version >= 16 && $userFundAccess !== 1))) {
+                throw new \RuntimeException('The user fund access migration is incomplete. Restore the verified backup.');
+            }
+            if ($target >= 17) {
+                $hasTableName = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = 'information_schema' AND TABLE_NAME = 'CHECK_CONSTRAINTS' AND COLUMN_NAME = 'TABLE_NAME'")->fetchColumn() === 1;
+                $tableJoin = $hasTableName ? ' AND cc.TABLE_NAME = tc.TABLE_NAME' : '';
+                $checks = $this->db->query("SELECT cc.CHECK_CLAUSE FROM information_schema.TABLE_CONSTRAINTS tc
+                    JOIN information_schema.CHECK_CONSTRAINTS cc ON cc.CONSTRAINT_SCHEMA = tc.CONSTRAINT_SCHEMA AND cc.CONSTRAINT_NAME = tc.CONSTRAINT_NAME$tableJoin
+                    WHERE tc.CONSTRAINT_SCHEMA = DATABASE() AND tc.TABLE_NAME = 'users' AND tc.CONSTRAINT_TYPE = 'CHECK'")->fetchAll(PDO::FETCH_COLUMN);
+                $roleChecks = array_values(array_filter($checks, static fn (string $clause): bool => preg_match('/\\brole\\b/i', $clause) === 1));
+                if (count($roleChecks) !== 1 || (str_contains(strtolower($roleChecks[0]), 'data_entry') !== ((int) $version >= 17))) {
+                    throw new \RuntimeException('The data entry role migration is incomplete. Restore the verified backup.');
+                }
+            }
+            $cashFlow = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'cash_flow_classifications'")->fetchColumn();
+            if ($target >= 18 && (((int) $version < 18 && $cashFlow !== 0) || ((int) $version >= 18 && $cashFlow !== 1))) {
+                throw new \RuntimeException('The cash-flow classification migration is incomplete. Restore the verified backup.');
+            }
+            $entryDashboard = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'data_entry_dashboard_preferences'")->fetchColumn();
+            if ($target >= 19 && (((int) $version < 19 && $entryDashboard !== 0) || ((int) $version >= 19 && $entryDashboard !== 1))) {
+                throw new \RuntimeException('The data entry dashboard migration is incomplete. Restore the verified backup.');
+            }
+            $equityClassifications = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'equity_classifications'")->fetchColumn();
+            if ($target >= 20 && (((int) $version < 20 && $equityClassifications !== 0) || ((int) $version >= 20 && $equityClassifications !== 1))) {
+                throw new \RuntimeException('The equity classification migration is incomplete. Restore the verified backup.');
+            }
+            if ((int) $version === 1 && $target >= 2 && $target <= 20) {
                 $tables = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('invoices', 'invoice_lines')")->fetchColumn();
                 $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'sales_enabled'")->fetchColumn();
                 $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
-                if ((int) $tables === 0 && (int) $columns === 0 && (int) $money === 0) {
+                $experience = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
+                if ((int) $tables === 0 && (int) $columns === 0 && (int) $money === 0 && (int) $experience === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                     return true;
                 }
             }
-            if ((int) $version === 2 && $target === 3) {
+            if ((int) $version === 2 && $target >= 3 && $target <= 20) {
                 $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
-                if ((int) $money === 0) {
+                $experience = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
+                if ((int) $money === 0 && (int) $experience === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                     return true;
                 }
+            }
+            if ((int) $version === 3 && $target >= 4 && $target <= 20) {
+                $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
+                if ((int) $columns === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
+                    return true;
+                }
+            }
+            if ((int) $version === 4 && $target >= 5 && $target <= 20 && (int) $fundTables === 0 && (int) $moneyType === 0) {
+                return true;
+            }
+            if ((int) $version === 5 && $target >= 6 && $target <= 20 && $draftTable === 0) {
+                return true;
+            }
+            if ((int) $version === 6 && $target >= 7 && $target <= 20 && $fundActive === 0) {
+                return true;
+            }
+            if ((int) $version === 7 && $target >= 8 && $target <= 20 && $fundOwner === 0 && $allocations === 0) {
+                return true;
+            }
+            if ((int) $version === 8 && $target >= 9 && $target <= 20 && $receipts === 0) {
+                return true;
+            }
+            if ((int) $version === 9 && $target >= 10 && $target <= 20 && $corrections === 0) {
+                return true;
+            }
+            if ((int) $version === 10 && $target >= 11 && $target <= 20 && $receiptRemoval === 0) {
+                return true;
+            }
+            if ((int) $version === 11 && $target >= 12 && $target <= 20 && $userLanguage === 0) {
+                return true;
+            }
+            if ((int) $version === 12 && $target >= 13 && $target <= 20 && $correctionSetting === 0) {
+                return true;
+            }
+            if ((int) $version === 13 && $target >= 14 && $target <= 20 && $dateSettings === 0) {
+                return true;
+            }
+            if ((int) $version === 14 && $target >= 15 && $target <= 20 && $dashboardPreferences === 0) {
+                return true;
+            }
+            if ((int) $version === 15 && $target >= 16 && $target <= 20 && $userFundAccess === 0) {
+                return true;
+            }
+            if ((int) $version === 16 && $target >= 17 && $target <= 20) {
+                return true;
+            }
+            if ((int) $version === 17 && $target >= 18 && $target <= 20) {
+                return true;
+            }
+            if ((int) $version === 18 && $target >= 19 && $target <= 20) {
+                return true;
+            }
+            if ((int) $version === 19 && $target === 20) {
+                return true;
             }
             if ((int) $version !== $target) {
                 throw new \RuntimeException('Unsupported schema version. Restore matching application files or follow an explicit upgrade procedure.');
@@ -85,7 +215,7 @@ final class Installer
                 throw new AccountingError('Installation is already complete.');
             }
             $tables = $this->db->query('SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchAll(PDO::FETCH_COLUMN);
-            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines', 'money_accounts']) !== []) {
+            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines', 'money_accounts', 'funds', 'journal_funds', 'money_drafts', 'fund_transfers', 'journal_account_funds', 'money_conversions', 'money_batches', 'expense_receipts', 'correction_requests', 'user_dashboard_preferences', 'user_fund_access', 'cash_flow_classifications', 'data_entry_dashboard_preferences', 'equity_classifications']) !== []) {
                 throw new AccountingError('Installation requires a dedicated database without unrelated tables.');
             }
             $sql = file_get_contents($this->schemaFile);

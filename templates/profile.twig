@@ -1,0 +1,11 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('profile') }}</h1><p>{{ t('profile_help') }}</p>
+{% if profile_available %}
+<form method="post" action="{{ url('/profile') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t('name') }}<input name="name" value="{{ user.name }}" maxlength="160" required></label>
+<label>{{ t('interface_language') }}<select name="language"><option value="en" {{ language == 'en' ? 'selected' : '' }}>English</option><option value="th" {{ language == 'th' ? 'selected' : '' }}>ไทย</option></select></label>
+<button class="button-primary">{{ t('save') }}</button></form>
+{% else %}<p>{{ t('profile_upgrade') }}</p>{% endif %}
+{% endblock %}

@@ -4,13 +4,25 @@
 <h2>{{ t('sales_module') }}</h2>
 <p>{{ t('sales_module_help') }}</p>
 {% if company.sales_enabled is defined %}
-<form method="post">
+<form method="post" data-apply-target="modules">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>{{ t('status') }}<select name="sales_enabled">
         <option value="1" {{ company.sales_enabled ? 'selected' : '' }}>{{ t('module_enabled') }}</option>
         <option value="0" {{ not company.sales_enabled ? 'selected' : '' }}>{{ t('module_disabled') }}</option>
     </select></label>
-    <button>{{ t('save') }}</button>
+    <button class="button-primary">{{ t('save') }}</button>
+</form>
+{% else %}<p role="status">{{ t('module_upgrade_required') }}</p>{% endif %}
+<h2>{{ t('correction_review_setting') }}</h2>
+<p>{{ t('correction_review_setting_help') }}</p>
+{% if company.corrections_enabled is defined %}
+<form method="post" data-apply-target="modules">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('status') }}<select name="corrections_enabled">
+        <option value="1" {{ company.corrections_enabled ? 'selected' : '' }}>{{ t('module_enabled') }}</option>
+        <option value="0" {{ not company.corrections_enabled ? 'selected' : '' }}>{{ t('module_disabled') }}</option>
+    </select></label>
+    <button class="button-primary">{{ t('save') }}</button>
 </form>
 {% else %}<p role="status">{{ t('module_upgrade_required') }}</p>{% endif %}
 {% endblock %}

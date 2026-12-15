@@ -1,0 +1,29 @@
+{% extends 'base.twig' %}
+{% macro account_name(id, accounts) %}{% for account in accounts %}{% if account.id == id %}{{ account.name }}{% endif %}{% endfor %}{% endmacro %}
+{% macro fund_name(id, funds, include_account = true) %}{% for fund in funds %}{% if fund.id == id %}{% if include_account %}{{ fund.account }} / {% endif %}{{ fund.name }}{% endif %}{% endfor %}{% endmacro %}
+{% import _self as names %}
+{% block content %}
+<h1>{{ t('correction_review') }}</h1>
+<p>{{ t('correction_requester') }}: {{ correction.requester }} &middot; {{ t('status') }}: {{ t('correction_status_' ~ correction.status) }}</p>
+<p>{{ t('correction_reason') }}: {{ correction.reason }}</p>
+<div class="scroll"><table><thead><tr><th></th><th>{{ t('correction_original') }}</th><th>{{ t('correction_proposed') }}</th></tr></thead><tbody>
+<tr><th>{{ t('date') }}</th><td>{{ (correction.target_type == 'journal' ? original.entry_date : original.transfer_date)|display_date }}</td><td>{{ correction.proposal.date|display_date }}</td></tr>
+<tr><th>{{ t('description') }}</th><td>{{ original.description }}</td><td>{{ correction.proposal.description }}</td></tr>
+<tr><th>{{ t('amount') }}</th><td>{{ (correction.target_type == 'journal' ? original.lines[0].amount : original.amount)|money(company.base_currency) }}</td><td>{{ (correction.target_type == 'journal' ? correction.proposal.lines[0].amount : correction.proposal.amount)|money(company.base_currency) }}</td></tr>
+{% if correction.target_type == 'journal' %}
+{% for line in original.lines %}{% set proposed = correction.proposal.lines[loop.index0] %}
+<tr><th>{{ t(line.side) }}</th><td>{{ names.account_name(line.account_id, accounts) }}{% if original.funds[line.account_id] is defined %} / {{ names.fund_name(original.funds[line.account_id], funds, false) }}{% endif %}</td><td>{{ names.account_name(proposed.account, accounts) }}{% if proposed.fund is defined %} / {{ names.fund_name(proposed.fund, funds, false) }}{% endif %}</td></tr>
+{% endfor %}
+{% else %}
+<tr><th>{{ t('correction_from') }}</th><td>{{ names.fund_name(original.from_fund_id, funds) }}</td><td>{{ names.fund_name(correction.proposal.from, funds) }}</td></tr>
+<tr><th>{{ t('correction_to') }}</th><td>{{ names.fund_name(original.to_fund_id, funds) }}</td><td>{{ names.fund_name(correction.proposal.to, funds) }}</td></tr>
+{% endif %}
+</tbody></table></div>
+{% if correction.status == 'pending' and user.role != 'reader' and correction.requested_by != user.id %}
+<p>{{ t('correction_approval_help') }}</p>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}"><div class="action-bar"><button class="button-primary" name="action" value="approve">{{ t('correction_approve') }}</button><button class="button-danger" name="action" value="reject">{{ t('correction_reject') }}</button></div></form>
+{% elseif correction.status == 'pending' and correction.requested_by == user.id %}<p>{{ t('correction_waiting') }}</p>
+{% endif %}
+{% if correction.reviewer %}<p>{{ t('correction_reviewed_by') }}: {{ correction.reviewer }}</p>{% endif %}
+{% if correction.status == 'approved' and correction.target_type == 'journal' %}<p><a href="{{ url('/journals/' ~ correction.replacement_id) }}">{{ t('correction_view_replacement') }}</a> &middot; <a href="{{ url('/journals/' ~ correction.reversal_id) }}">{{ t('correction_view_reversal') }}</a></p>{% endif %}
+{% endblock %}

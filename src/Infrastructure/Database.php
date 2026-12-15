@@ -35,6 +35,29 @@ final class Database
      */
     public static function transaction(PDO $db, callable $operation): mixed
     {
+        if ($db->inTransaction()) {
+            static $nextSavepoint = 0;
+            $savepoint = 'oa_nested_'.++$nextSavepoint;
+            $db->exec('SAVEPOINT '.$savepoint);
+            try {
+                $result = $operation();
+                $db->exec('RELEASE SAVEPOINT '.$savepoint);
+                return $result;
+            } catch (\Throwable $e) {
+                $db->exec('ROLLBACK TO SAVEPOINT '.$savepoint);
+                $db->exec('RELEASE SAVEPOINT '.$savepoint);
+                throw $e;
+            }
+        }
+        return self::newTransaction($db, $operation);
+    }
+
+    /** @template T
+     * @param callable(): T $operation
+     * @return T
+     */
+    private static function newTransaction(PDO $db, callable $operation): mixed
+    {
         $db->beginTransaction();
         try {
             $result = $operation();

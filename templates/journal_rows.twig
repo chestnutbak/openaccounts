@@ -1,0 +1,10 @@
+{% macro row(i, line, accounts, company, separator) %}
+<tr data-journal-row>
+<td><select name="lines[{{ i }}][account]" aria-label="{{ t('account') }}"><option value="">{{ t('select') }}</option>{% for account in accounts %}{% if not account.is_group and account.active %}<option value="{{ account.id }}" {{ line and line.account_id == account.id ? 'selected' : '' }}>{{ account.code }} {{ account.name }}</option>{% endif %}{% endfor %}</select></td>
+<td><select name="lines[{{ i }}][side]" aria-label="{{ t('side') }}">{% for side in ['debit','credit'] %}<option value="{{ side }}" {{ (line and line.side == side) or (not line and i == 1 and side == 'credit') ? 'selected' : '' }}>{{ t(side) }}</option>{% endfor %}</select></td>
+{% if company.foreign_currency_enabled|default(false) %}<td><input name="lines[{{ i }}][currency]" value="{{ line ? line.currency : company.base_currency }}" maxlength="3" aria-label="{{ t('currency') }}"></td>{% else %}<td hidden><input type="hidden" name="lines[{{ i }}][currency]" value="{{ line ? line.currency : company.base_currency }}"></td>{% endif %}
+<td class="numeric"><input name="lines[{{ i }}][amount]" value="{{ line ? line.amount|replace({'.': separator}) : '' }}" inputmode="decimal" aria-label="{{ t('amount') }}">{% if not company.foreign_currency_enabled|default(false) %}<input type="hidden" name="lines[{{ i }}][rate]" value="{{ line ? line.rate|replace({'.': separator}) : '1' }}">{% endif %}</td>
+{% if company.foreign_currency_enabled|default(false) %}<td class="numeric"><input name="lines[{{ i }}][rate]" value="{{ line ? line.rate|replace({'.': separator}) : '1' }}" inputmode="decimal" aria-label="{{ t('rate') }}"></td>{% endif %}
+<td><button type="button" class="button-secondary" data-remove-line>{{ t('remove_line') }}</button></td>
+</tr>
+{% endmacro %}

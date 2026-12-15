@@ -9,11 +9,15 @@
 <div class="admin-grid">
     {% for item in [
         {path: '/settings', key: 'settings', description: 'admin_settings_description', icon: 'sliders'},
+        {path: '/admin/money', key: 'admin_money', description: 'admin_money_description', icon: 'wallet2'},
+        {path: '/admin/categories', key: 'categories', description: 'categories_help', icon: 'grid-3x3-gap'},
+        {path: '/admin/experience', key: 'experience', description: 'experience_description', icon: 'layout-text-window'},
         {path: '/admin/modules', key: 'modules', description: 'admin_modules_description', icon: 'grid-3x3-gap'},
         {path: '/users', key: 'users', description: 'admin_users_description', icon: 'people'},
         {path: '/periods', key: 'periods', description: 'admin_periods_description', icon: 'calendar-check'},
         {path: '/audit', key: 'audit', description: 'admin_audit_description', icon: 'shield-check'},
-        {path: '/admin/updates', key: 'updates', description: 'admin_updates_description', icon: 'arrow-down-circle'}
+        {path: '/admin/updates', key: 'updates', description: 'admin_updates_description', icon: 'arrow-down-circle'},
+        {path: '/admin/about', key: 'about', description: 'about_description', icon: 'info-circle'}
     ] %}
     <a class="admin-card" href="{{ url(item.path) }}">
         <span class="admin-card-icon">{{ icons.icon(item.icon) }}</span>

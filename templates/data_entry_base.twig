@@ -1,0 +1,15 @@
+<!doctype html>
+{% import 'icons.twig' as icons %}
+<html lang="{{ language }}" dir="{{ direction }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ t('app') }}</title><link rel="stylesheet" href="{{ asset('/style.css') }}">{% if entry_options %}<script src="{{ url('/entry.js') }}" defer></script>{% endif %}</head>
+<body>
+<header>
+<a class="brand" href="{{ url('/') }}">{{ icons.icon('journal-check') }} <span>{{ t('app') }}</span></a>
+<nav aria-label="{{ t('app') }}"><a href="{{ url('/') }}">{{ icons.icon('journal-text') }} <span>{{ t('home') }}</span></a></nav>
+{% if entry_options %}<details class="action-menu record-menu"><summary class="button-primary">{{ icons.icon('plus') }} {{ t('record') }} {{ icons.icon('chevron-down') }}</summary><div><a href="{{ url('/entry/new?entry_kind=in') }}" data-entry-open="in">{{ icons.icon('plus') }} {{ t('money_in') }}</a><a href="{{ url('/entry/new?entry_kind=out') }}" data-entry-open="out">{{ icons.icon('dash') }} {{ t('money_out') }}</a></div></details>{% endif %}
+<details class="action-menu account-menu"><summary>{{ icons.icon('person-circle') }} {{ user.name }} {{ icons.icon('chevron-down') }}</summary><div><form method="post" action="{{ url('/logout') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t('logout') }}</button></form></div></details>
+</header>
+<main><p class="company-context">{{ company.name }} &middot; {{ company.base_currency }}</p>{% block content %}{% endblock %}</main>
+{% if entry_options %}<dialog class="modal" id="entry-record-dialog" aria-labelledby="entry-record-title"><div class="dialog-heading"><h2 id="entry-record-title">{{ t('entry_new') }}</h2><button type="button" class="modal-close" data-entry-close aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>{% include 'data_entry_form.twig' with {entry_kind: 'in'} %}</dialog>{% endif %}
+{% if notice %}<div class="toast-region" aria-live="polite"><div class="toast toast-{{ notice.type }}" role="{{ notice.type == 'error' ? 'alert' : 'status' }}">{{ notice.message }}<button type="button" class="toast-dismiss" data-entry-dismiss aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div></div>{% endif %}
+</body></html>

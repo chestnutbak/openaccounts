@@ -1,0 +1,88 @@
+{% macro form(kind, csrf, request_key, company, today, separator, money_accounts, accounts, fund_report, account_funds_available, modal = false) %}
+{% if kind in ['in', 'out'] %}
+<form method="post" action="{{ url('/money') }}" enctype="multipart/form-data" data-direct-submit data-money-entry>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="{{ kind }}">
+    <div class="modal-form-grid">
+        <label>{{ t('date') }}{{ date_input('date', today) }}</label>
+        <label>{{ t('amount') }}<span class="amount-input"><span>{{ currency_symbol(company.base_currency) }}</span><input name="amount" inputmode="decimal" required></span></label>
+        <label>{{ t('money_choose') }}<select name="account" required data-auto-default><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}" {{ money_accounts|length == 1 ? 'selected' : '' }}>{{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+        {% if fund_report %}<label>{{ t('fund') }}<select name="fund" {% if account_funds_available %}data-fund-account="account"{% endif %} data-auto-default required><option value="">{{ t('select') }}</option>{% for fund in fund_report.funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}" data-balance="{{ fund.current_balance|money(company.base_currency) }}">{{ fund.name }}{% if account_funds_available %} &mdash; {{ fund.account }}{% endif %}</option>{% endfor %}</select><small class="field-help" data-fund-balance data-prefix="{{ t('fund_balance') }}"></small></label>{% endif %}
+    </div>
+    <label>{{ t('money_category') }}<select name="other" required><option value="">{{ t('select') }}</option>{% for account in accounts %}{% if account.active and not account.is_group and account.currency is null and account.category == (kind == 'in' ? 'income' : 'expense') and money_category_visible(account) %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+    <label>{{ t('memo') }}<input name="description" maxlength="255" placeholder="{{ t(kind == 'in' ? 'money_in_example' : 'money_out_example') }}" required></label>
+    <div>{{ t('expense_receipts') }} ({{ t('optional') }}){% include 'file_upload.twig' %}</div>
+    {% if modal %}<div class="modal-footer"><div class="modal-footer-end"><button type="submit" class="button-secondary" name="entry_mode" value="another">{{ t('save_add_another') }}</button>{% endif %}
+    <button class="button-primary">{{ t(kind == 'in' ? 'save_money_in' : 'save_money_out') }}</button>
+    {% if modal %}</div></div>{% endif %}
+</form>
+{% elseif kind in ['transfer', 'fund_transfer'] %}
+<form method="post" action="{{ url('/money') }}" data-direct-submit data-transfer-form>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="{{ kind }}">
+    <p class="context-subtitle">{{ t(kind == 'fund_transfer' ? 'transfer_funds_help' : 'transfer_accounts_help') }}</p>
+    <div class="modal-form-grid">
+        <label>{{ t('date') }}{{ date_input('date', today) }}</label>
+        <label>{{ t('amount') }}<span class="amount-input"><span>{{ currency_symbol(company.base_currency) }}</span><input name="amount" inputmode="decimal" required></span></label>
+    </div>
+    <div class="modal-form-grid" data-distinct-pair {% if kind == 'fund_transfer' and account_funds_available %}data-same-account{% endif %}>
+        {% for field, label in (kind == 'fund_transfer' ? {'from_fund': 'from_fund', 'to_fund': 'to_fund'} : {'account': 'transfer_from_account', 'other': 'money_to'}) %}
+        <label>{{ t(label) }}<select name="{{ field }}" required data-pair-select><option value="">{{ t('select') }}</option>
+            {% if kind == 'fund_transfer' %}{% for fund in fund_report.funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}" data-balance="{{ fund.current_balance|money(company.base_currency) }}">{{ fund.name }}{% if account_funds_available %} &mdash; {{ fund.account }}{% endif %}</option>{% endfor %}
+            {% else %}{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}" data-balance="{{ account.current_balance|money(company.base_currency) }}">{{ account.name }}</option>{% endif %}{% endfor %}{% endif %}
+        </select><small class="field-help" data-selection-balance data-prefix="{{ t('money_balance') }}"></small></label>
+        {% endfor %}
+    </div>
+    {% if kind == 'transfer' and account_funds_available %}
+    <div class="modal-form-grid">
+        {% for field, account in {'fund': ['account', 'from_fund'], 'to_fund': ['other', 'to_fund']} %}
+        <label>{{ t(account[1]) }}<select name="{{ field }}" data-fund-account="{{ account[0] }}" data-auto-default required><option value="">{{ t('select') }}</option>{% for fund in fund_report.funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}">{{ fund.name }} &mdash; {{ fund.account }}</option>{% endfor %}</select></label>
+        {% endfor %}
+    </div>
+    {% endif %}
+    <label>{{ t('memo') }}<input name="description" maxlength="255" placeholder="{{ t('transfer_example') }}" required></label>
+    {% if modal %}<div class="modal-footer"><div class="modal-footer-end"><button type="button" class="button-secondary" data-close-dialog>{{ t('cancel') }}</button>{% endif %}
+    <button class="button-primary">{{ t('save_transfer') }}</button>
+    {% if modal %}</div></div>{% endif %}
+</form>
+{% else %}
+<form method="post" data-direct-save>
+    <p class="context-subtitle">{{ t('direct_save_help') }}</p>
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+    {% if kind in ['add_account', 'add_fund'] %}
+    <input type="hidden" name="action" value="{{ kind }}">
+    {% if kind == 'add_account' and fund_report %}<label>{{ t('money_account_type') }}<select name="account_type" required><option value="">{{ t('select') }}</option>{% for type in ['bank', 'savings', 'cash', 'other'] %}<option value="{{ type }}">{{ t('money_type.' ~ type) }}</option>{% endfor %}</select></label>{% endif %}
+    {% if kind == 'add_fund' and account_funds_available %}<label>{{ t('money_choose') }}<select name="account" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label>{% endif %}
+    <label>{{ t(kind == 'add_account' ? 'money_name' : 'fund_name') }}<input name="name" maxlength="160" required></label>
+    {% if kind == 'add_account' %}<p>{{ t('money_name_help') }}</p>{% endif %}
+    {% if modal %}<div class="modal-footer"><div class="modal-footer-end">{% endif %}
+    <button class="button-primary">{{ t(kind == 'add_account' ? 'add_money_account' : 'add_fund') }}</button>
+    {% if modal %}</div></div>{% endif %}
+    {% else %}
+    <input type="hidden" name="action" value="{{ kind }}">
+    {% if kind == 'opening' %}<p>{{ t('money_opening_help') }}</p>{% endif %}
+    <label>{{ t('date') }}{{ date_input('date', today) }}</label>
+    {% if kind == 'fund_transfer' %}
+    <p>{{ t('fund_transfer_help') }}</p>
+    {% for field, label in {'from_fund': 'from_fund', 'to_fund': 'to_fund'} %}
+    <label>{{ t(label) }}<select name="{{ field }}" required><option value="">{{ t('select') }}</option>{% for fund in fund_report.funds %}<option value="{{ fund.id }}">{{ fund.name }}{% if account_funds_available %} &mdash; {{ fund.account }}{% endif %}</option>{% endfor %}</select></label>
+    {% endfor %}
+    {% else %}
+    <label>{{ t('money_choose') }}<select name="account" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+    {% if fund_report and (kind != 'transfer' or account_funds_available) %}
+    <label>{{ t(kind == 'transfer' ? 'from_fund' : 'fund') }}<select name="fund" {% if account_funds_available %}data-fund-account="account"{% endif %} required><option value="">{{ t('select') }}</option>{% for fund in fund_report.funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}">{{ fund.name }}{% if account_funds_available %} &mdash; {{ fund.account }}{% endif %}</option>{% endfor %}</select></label>
+    {% endif %}
+    <label>{{ t(kind == 'transfer' ? 'money_to' : (kind == 'opening' ? 'money_category_opening' : 'money_category')) }}<select name="other" required><option value="">{{ t('select') }}</option>
+    {% if kind == 'transfer' %}{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}
+    {% else %}{% for account in accounts %}{% if account.active and not account.is_group and account.category == (kind == 'in' ? 'income' : (kind == 'opening' ? 'equity' : 'expense')) %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}{% endif %}
+    </select></label>
+    {% if kind == 'transfer' and account_funds_available %}<label>{{ t('to_fund') }}<select name="to_fund" data-fund-account="other" required><option value="">{{ t('select') }}</option>{% for fund in fund_report.funds %}<option value="{{ fund.id }}" data-account="{{ fund.account_id }}">{{ fund.name }} &mdash; {{ fund.account }}</option>{% endfor %}</select></label>{% endif %}
+    {% endif %}
+    <label>{{ t('amount') }} ({{ company.base_currency }})<input name="amount" inputmode="decimal" required></label>
+    <label>{{ t('memo') }}<input name="description" maxlength="255" required></label>
+    <p>{{ t('decimal_help') }} {{ separator }}</p>
+    {% if modal %}<div class="modal-footer"><div class="modal-footer-end">{% endif %}
+    <button class="button-primary">{{ t('money_record') }}</button>
+    {% if modal %}</div></div>{% endif %}
+    {% endif %}
+</form>
+{% endif %}
+{% endmacro %}

@@ -17,6 +17,9 @@ final class Config
         if (!isset($values['production'], $values['rewrite']) || !is_bool($values['production']) || !is_bool($values['rewrite'])) {
             throw new \RuntimeException('Configure production and rewrite as booleans.');
         }
+        if (isset($values['recovery_notice_enabled']) && !is_bool($values['recovery_notice_enabled'])) {
+            throw new \RuntimeException('Configure recovery_notice_enabled as a boolean.');
+        }
         if (!preg_match('#^(?:/[A-Za-z0-9_-]+)*$#D', $values['base_path'])) {
             throw new \RuntimeException('Invalid base_path.');
         }

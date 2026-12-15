@@ -1,0 +1,28 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('correction_request') }}</h1>
+<form method="post" action="{{ url('/corrections/new/' ~ type ~ '/' ~ target) }}" data-correction-form>
+<p>{{ t('correction_help') }}</p>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+<label>{{ t('date') }}{{ date_input('date', type == 'journal' ? original.entry_date : original.transfer_date) }}</label>
+<label>{{ t('description') }}<input name="description" value="{{ original.description }}" maxlength="255" required></label>
+<label>{{ t('amount') }}<input name="amount" inputmode="decimal" value="{{ (type == 'journal' ? original.lines[0].amount : original.amount)|trim('0', 'right')|trim('.', 'right')|replace({'.': separator}) }}" required></label>
+{% if type == 'journal' %}
+{% for line in original.lines %}
+<fieldset><legend>{{ t(line.side) }}</legend>
+<label>{{ t('account') }}<select name="lines[{{ loop.index0 }}][account]" required>
+{% for account in accounts %}{% if account.active and not account.is_group and account.category == line.category and ((account.id in money_account_ids) == line.is_money) %}<option value="{{ account.id }}" {{ account.id == line.account_id ? 'selected' : '' }}>{{ account.name }}</option>{% endif %}{% endfor %}
+</select></label>
+{% if line.is_money %}<label>{{ t('fund') }}<select name="lines[{{ loop.index0 }}][fund]" required>
+{% for fund in funds %}{% if fund.active and fund.account_id %}<option value="{{ fund.id }}" {{ fund.id == line.fund_id ? 'selected' : '' }}>{{ fund.account }} / {{ fund.name }}</option>{% endif %}{% endfor %}
+</select></label>{% endif %}
+</fieldset>
+{% endfor %}
+{% else %}
+<label>{{ t('correction_from') }}<select name="from" required>{% for fund in funds %}{% if fund.active and fund.account_id %}<option value="{{ fund.id }}" {{ fund.id == original.from_fund_id ? 'selected' : '' }}>{{ fund.account }} / {{ fund.name }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t('correction_to') }}<select name="to" required>{% for fund in funds %}{% if fund.active and fund.account_id %}<option value="{{ fund.id }}" {{ fund.id == original.to_fund_id ? 'selected' : '' }}>{{ fund.account }} / {{ fund.name }}</option>{% endif %}{% endfor %}</select></label>
+{% endif %}
+<label>{{ t('correction_reason') }}<textarea name="reason" maxlength="500" required></textarea></label>
+<div class="modal-footer"><div class="modal-footer-end"><button class="button-primary">{{ t('correction_send') }}</button></div></div>
+</form>
+{% endblock %}

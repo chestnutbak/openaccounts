@@ -1,25 +1,27 @@
 {% extends 'base.twig' %}
 {% import 'icons.twig' as icons %}
 {% block content %}
-<h1>{{ t('home') }}</h1>
-<p>{{ t('home_intro') }}</p>
-<p><a class="button" href="{{ url('/money') }}">{{ icons.icon('wallet2') }} {{ t('manage_money') }}</a></p>
-<section aria-labelledby="financial-summary-heading">
-    <h2 id="financial-summary-heading">{{ t('financial_summary') }}</h2>
-    <p>{{ t('financial_summary_help') }} {{ summary_end }} &middot; {{ t('profit_period') }}: {{ summary_start }} &ndash; {{ summary_end }}</p>
-    <dl class="summary-grid">
-        {% for key in ['assets', 'liabilities', 'profit'] %}
-        <div><dt>{{ t(key) }}</dt><dd>{{ summary[key]|money(company.base_currency) }}</dd></div>
-        {% endfor %}
-    </dl>
-    <a href="{{ url('/reports?start=' ~ summary_start ~ '&end=' ~ summary_end) }}">{{ t('view_reports') }}</a>
-</section>
-{% if user.role != 'reader' %}<a class="button" href="{{ url('/journals/new') }}">{{ icons.icon('plus-lg') }} {{ t('new_journal') }}</a>{% endif %}
-<p>{{ t('recent') }}</p>
-<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('status') }}</th><th>{{ t('kind') }}</th></tr></thead>
-<tbody>
-{% for journal in journals %}
-<tr><td>{{ journal.entry_date }}</td><td><a href="{{ url('/journals/' ~ journal.id) }}">{{ journal.description }}</a></td><td>{{ t(journal.status) }}</td><td>{{ t('kind.' ~ journal.kind) }}</td></tr>
-{% else %}<tr><td colspan="4">{{ t('no_journals') }}</td></tr>{% endfor %}
-</tbody></table></div>
+<div class="section-heading">
+<div class="page-heading"><h1>{{ t('home') }}</h1><p class="context-subtitle">{{ t('home_intro') }}</p></div>
+<div class="dashboard-controls">
+<form method="get" action="{{ url('/')|split('?')|first }}" class="filter-toolbar" data-auto-submit>
+{% if '?' in url('/') %}<input type="hidden" name="route" value="/">{% endif %}
+<label>{{ t('period') }}<select name="period">{% for value, label in {'month': 'this_month', 'quarter': 'this_quarter', 'year': 'year_to_date', 'custom': 'custom_date_range'} %}<option value="{{ value }}" {{ period == value ? 'selected' : '' }}>{{ t(label) }}</option>{% endfor %}</select></label>
+{% if period == 'custom' %}<label>{{ t('start') }}{{ date_input('start', summary_start) }}</label><label>{{ t('end') }}{{ date_input('end', summary_end) }}</label>{% endif %}
+<noscript><button class="button-secondary">{{ t('show') }}</button></noscript>
+</form>{% if dashboard_available %}<button type="button" class="button-secondary" data-open-dialog="dashboard-editor">{{ t('dashboard_customize') }}</button>{% endif %}</div></div>
+<p class="context-subtitle">{{ summary_start|display_date }} &ndash; {{ summary_end|display_date }}</p>
+<div class="action-bar">
+<a class="button-secondary" href="{{ url('/money') }}">{{ t('money') }}</a>
+</div>
+{% if show_onboarding %}
+<section class="surface-card"><h2>{{ t('getting_started') }}</h2><ol><li>{{ t('getting_started_accounts') }}</li><li>{{ t('getting_started_funds') }}</li><li>{{ t('getting_started_opening') }}</li></ol>
+{% if user.role == 'admin' %}<a class="button-secondary" href="{{ url('/admin/money') }}">{{ t('admin_money') }}</a>{% endif %}
+<form method="post" action="{{ url('/home/dismiss') }}" data-direct-submit><input type="hidden" name="csrf" value="{{ csrf }}"><button class="notice-dismiss" aria-label="{{ t('dismiss') }}">{{ icons.icon('x') }}</button></form></section>
+{% endif %}
+{% if dashboard_available %}{% include 'dashboard_editor.twig' %}{% endif %}
+{% if preferences_invalid %}<p role="alert">{{ t('dashboard_corrupt') }}</p>{% endif %}
+<div class="dashboard-widgets">
+{% for widget in widgets %}<div class="dashboard-widget dashboard-widget--{{ widget.type }}">{% include 'dashboard_widget.twig' %}</div>{% else %}<p>{{ t('dashboard_empty') }}</p>{% endfor %}
+</div>
 {% endblock %}

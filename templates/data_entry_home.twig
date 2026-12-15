@@ -1,0 +1,33 @@
+{% extends 'data_entry_base.twig' %}
+{% block content %}
+{% import 'icons.twig' as icons %}
+<div class="section-heading"><div class="page-heading"><h1>{{ t('home') }}</h1><p class="context-subtitle">{{ t('entry_preset_notice') }}</p></div>
+<div class="dashboard-controls"><form method="get" action="{{ url('/')|split('?')|first }}" class="filter-toolbar" data-entry-period>
+{% if '?' in url('/') %}<input type="hidden" name="route" value="/">{% endif %}
+<label>{{ t('period') }}<select name="period">{% for value, label in {'month': 'this_month', 'quarter': 'this_quarter', 'year': 'year_to_date', 'custom': 'custom_date_range'} %}<option value="{{ value }}" {{ period == value ? 'selected' : '' }}>{{ t(label) }}</option>{% endfor %}</select></label>
+{% if period == 'custom' %}<label>{{ t('start') }}{{ date_input('start', start) }}</label><label>{{ t('end') }}{{ date_input('end', end) }}</label>{% endif %}
+<noscript><button class="button-secondary">{{ t('show') }}</button></noscript></form>
+{% if entry_dashboard_available %}<a class="button-secondary" href="{{ url('/entry/dashboard?period=' ~ period ~ '&start=' ~ start ~ '&end=' ~ end) }}" data-entry-editor-open>{{ t('dashboard_customize') }}</a>{% endif %}</div></div>
+<p class="context-subtitle">{{ start|display_date }} &ndash; {{ end|display_date }}</p>
+{% if entry_preferences_invalid %}<p role="alert">{{ t('dashboard_corrupt') }}</p>{% endif %}
+{% set shown = false %}
+<div class="dashboard-widgets">
+{% for widget in entry_widgets %}{% if widget.visible %}{% set shown = true %}
+{% if widget.type == 'summary' %}
+<section class="section-card"><div class="section-card-header"><h2>{{ t('entry_summary') }}</h2></div><div class="section-card-body"><p>{{ t('entry_posted_count') }}: {{ posted_count }}</p></div></section>
+{% elseif widget.type == 'missing' %}
+<section class="section-card"><div class="section-card-header"><h2>{{ t('entry_missing_receipts') }}</h2></div><div class="section-card-body">
+{% if missing %}<ul>{% for item in missing %}<li><a href="{{ url('/entry/' ~ item.id) }}">{{ item.entry_date|display_date }} — {{ item.description }}</a></li>{% endfor %}</ul>{% else %}<p>{{ t('entry_none') }}</p>{% endif %}</div></section>
+{% elseif widget.type == 'recent' %}
+<section class="section-card"><div class="section-card-header"><h2>{{ t('entry_recent') }}</h2></div><div class="section-card-body">
+{% if recent %}<ul>{% for item in recent %}<li><a href="{{ url('/entry/' ~ item.id) }}">{{ item.entry_date|display_date }} — {{ item.description }}</a> ({{ t(item.status) }})</li>{% endfor %}</ul>{% else %}<p>{{ t('entry_none') }}</p>{% endif %}</div></section>
+{% endif %}{% endif %}{% endfor %}
+</div>
+{% if not shown %}<p>{{ t('dashboard_empty') }}</p>{% endif %}
+{% if entry_dashboard_available %}
+<dialog class="modal dashboard-editor" id="entry-dashboard-dialog" aria-labelledby="entry-dashboard-title">
+<div class="dialog-heading"><h2 id="entry-dashboard-title">{{ t('dashboard_customize') }}</h2><button type="button" class="modal-close" data-entry-editor-close aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+{% include 'data_entry_dashboard_fields.twig' %}
+</dialog>
+{% endif %}
+{% endblock %}

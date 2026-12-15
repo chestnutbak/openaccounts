@@ -1,13 +1,18 @@
 <!doctype html>
 {% import 'icons.twig' as icons %}
-<html lang="en" dir="{{ direction }}">
+<html lang="{{ language }}" dir="{{ direction }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ t('app') }}</title>
     <link rel="stylesheet" href="{{ asset('/style.css') }}">
+    {% if user %}<script src="{{ url('/ui.js') }}" defer></script>{% endif %}
 </head>
-<body>
+<body{% if user %}
+    {% for key in ['dismiss_notice', 'save_unconfirmed', 'retry_save', 'check_highlighted', 'check_entry', 'saved_notice', 'permission_denied', 'transaction_loading', 'transaction_load_error', 'correction_sent', 'upload_one_file', 'fund_balance', 'balance_refresh_error'] %}
+    data-{{ key|replace({'_': '-'}) }}="{{ t(key) }}"
+    {% endfor %}
+{% endif %}>
 <header>
     <a class="brand" href="{{ url('/') }}">{{ icons.icon('journal-check') }} <span>{{ t('app') }}</span></a>
     {% if user %}
@@ -19,51 +24,69 @@
             {path: '/reports', key: 'reports', icon: 'bar-chart-line'}
         ] %}
         {% if item.path != '/invoices' or (company.sales_enabled is defined and company.sales_enabled) %}
-        {% set active = current_path == item.path or (item.path == '/' and current_path starts with '/journals/') or (item.path == '/invoices' and current_path starts with '/invoices/') %}
+        {% set active = current_path == item.path or (current_path starts with '/journals/' and item.path == '/money' and company.experience_mode|default('simple') == 'simple') or (item.path == '/invoices' and current_path starts with '/invoices/') or (item.path == '/money' and current_path in ['/money/bulk', '/activity']) %}
         <a href="{{ url(item.path) }}"{% if active %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
         {% endif %}
         {% endfor %}
+        {% if corrections_available and user.role != 'reader' %}<a href="{{ url('/corrections') }}"{% if current_path starts with '/corrections' %} aria-current="page"{% endif %}>{{ t('corrections') }}</a>{% endif %}
+        {% if (company.experience_mode|default('simple') == 'full') or company.foreign_currency_enabled|default(false) %}
         <details class="more-tools">
-            <summary>{{ t('more_tools') }}</summary>
+            <summary{% if current_path in ['/accounts', '/rates', '/fx'] %} class="menu-active"{% endif %}>{{ t('more_tools') }} {{ icons.icon('chevron-down') }}</summary>
             <div>
                 {% for item in [
                     {path: '/accounts', key: 'accounts', icon: 'grid'},
                     {path: '/rates', key: 'rates', icon: 'currency-exchange'},
                     {path: '/fx', key: 'fx', icon: 'arrow-left-right'}
                 ] %}
+                {% if (item.path == '/accounts' and company.experience_mode|default('simple') == 'full') or (item.path != '/accounts' and company.foreign_currency_enabled|default(false)) %}
                 <a href="{{ url(item.path) }}"{% if current_path == item.path %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
+                {% endif %}
                 {% endfor %}
             </div>
         </details>
+        {% endif %}
         {% if user.role == 'admin' %}
-        <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
+        <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/money', '/admin/categories', '/admin/experience', '/admin/about', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
         {% else %}
         <a href="{{ url('/audit') }}"{% if current_path == '/audit' %} aria-current="page"{% endif %}>{{ icons.icon('shield-check') }} <span>{{ t('audit') }}</span></a>
         {% endif %}
     </nav>
-    <form class="logout" method="post" action="{{ url('/logout') }}">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button>{{ icons.icon('box-arrow-right') }} <span>{{ t('logout') }}</span></button>
-    </form>
+    {% if record %}
+    <details class="action-menu record-menu"><summary class="button-primary">{{ icons.icon('plus') }} {{ t('record') }} {{ icons.icon('chevron-down') }}</summary>
+    <div>
+        <a href="{{ url('/money?open=in') }}" data-open-dialog="money-in">{{ icons.icon('plus') }} {{ t('money_in') }}</a>
+        <a href="{{ url('/money?open=out') }}" data-open-dialog="money-out">{{ icons.icon('dash') }} {{ t('money_out') }}</a>
+        <a href="{{ url('/money?open=transfer') }}" data-open-dialog="money-transfer">{{ t('transfer') }}</a>
+        {% if company.experience_mode|default('simple') == 'full' %}<a href="{{ url('/journals/new') }}" data-open-dialog="global-journal">{{ t('manual_journal_entry') }}</a>{% endif %}
+    </div></details>
+    {% endif %}
+    <details class="action-menu account-menu"><summary>{{ icons.icon('person-circle') }} {{ t('profile') }} {{ icons.icon('chevron-down') }}</summary>
+    <div><a href="{{ url('/profile') }}">{{ t('profile') }}</a><form method="post" action="{{ url('/logout') }}">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button>{{ t('logout') }}</button></form></div></details>
     {% endif %}
 </header>
 <main>
     {% if company.name is defined %}<p class="company-context">{{ icons.icon('building') }} {{ company.name }} &middot; {{ company.base_currency }}</p>{% endif %}
+    {% if user and recovery_count and recovery_notice_enabled %}<aside class="update-notice" data-alert role="status"><span class="notice-message">{{ t('recovery_notice') }}</span><a class="button-secondary" href="{{ url('/recovery') }}">{{ t('recovery_link') }}</a><button type="button" class="notice-dismiss" data-dismiss-alert aria-label="{{ t('dismiss_notice') }}">{{ icons.icon('x') }}</button></aside>{% endif %}
     {% if updates and updates.available %}
-    <aside class="update-notice" role="status">{{ icons.icon('arrow-down-circle') }} <span>{{ t('update_available') }}: {{ updates.latest }}{% if updates.installed == 'development' %} ({{ t('update_development') }}){% endif %}</span> <a href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a></aside>
+    <aside class="update-notice" data-alert role="status">{{ icons.icon('arrow-down-circle') }} <span class="notice-message">{{ t('update_available') }}: {{ updates.latest }}{% if updates.installed == 'development' %} ({{ t('update_development') }}){% endif %}</span> <a class="button-secondary" href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a><button type="button" class="notice-dismiss" data-dismiss-alert aria-label="{{ t('dismiss_notice') }}">{{ icons.icon('x') }}</button></aside>
     {% elseif updates and updates.error %}
-    <aside class="update-notice update-notice-error" role="status">{{ icons.icon('exclamation-triangle') }} <span>{{ t('update_check_error') }}</span> <a href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a></aside>
+    <aside class="update-notice update-notice-error" data-alert role="status">{{ icons.icon('exclamation-triangle') }} <span class="notice-message">{{ t('update_check_error') }}</span> <a class="button-secondary" href="{{ url('/admin/updates') }}">{{ t('update_details') }}</a><button type="button" class="notice-dismiss" data-dismiss-alert aria-label="{{ t('dismiss_notice') }}">{{ icons.icon('x') }}</button></aside>
     {% endif %}
-    {% if user and user.role == 'admin' and current_path in ['/admin', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %}
+    {% if user and user.role == 'admin' and current_path in ['/admin', '/admin/money', '/admin/categories', '/admin/experience', '/admin/about', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %}
     <nav class="admin-nav" aria-label="{{ t('admin') }}">
         {% for item in [
             {path: '/admin', key: 'admin_overview'},
             {path: '/settings', key: 'settings'},
+            {path: '/admin/money', key: 'admin_money'},
+            {path: '/admin/categories', key: 'categories'},
+            {path: '/admin/experience', key: 'experience'},
             {path: '/admin/modules', key: 'modules'},
             {path: '/users', key: 'users'},
             {path: '/periods', key: 'periods'},
             {path: '/audit', key: 'audit'},
-            {path: '/admin/updates', key: 'updates'}
+            {path: '/admin/updates', key: 'updates'},
+            {path: '/admin/about', key: 'about'}
         ] %}
         <a href="{{ url(item.path) }}"{% if current_path == item.path %} aria-current="page"{% endif %}>{{ t(item.key) }}</a>
         {% endfor %}
@@ -71,6 +94,27 @@
     {% endif %}
     {% block content %}{% endblock %}
 </main>
-<footer>{{ t('international_notice') }}</footer>
+{% if user %}<dialog class="modal transaction-modal" id="transaction-dialog" aria-labelledby="transaction-dialog-title">
+<div class="dialog-heading"><h2 id="transaction-dialog-title">{{ t('transaction_details') }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+<div data-transaction-panel aria-live="polite"></div></dialog>{% endif %}
+{% if record %}
+{% set active_count = record.money_accounts|length %}
+{% set fund_transfer_possible = false %}
+{% if record.fund_transfers_available and record.fund_report %}
+    {% for source in record.fund_report.funds %}{% for destination in record.fund_report.funds %}
+        {% if source.id != destination.id and (not record.account_funds_available or source.account_id == destination.account_id) %}{% set fund_transfer_possible = true %}{% endif %}
+    {% endfor %}{% endfor %}
+{% endif %}
+{% include 'global_money_dialogs.twig' with {money_accounts: record.money_accounts, accounts: record.accounts, fund_report: record.fund_report, account_funds_available: record.account_funds_available, fund_transfer_possible: fund_transfer_possible, active_count: active_count} %}
+{% if company.experience_mode|default('simple') == 'full' %}
+<dialog class="modal" id="global-journal" data-global-record aria-labelledby="global-journal-title">
+    <div class="dialog-heading"><h2 id="global-journal-title">{{ t('manual_journal_entry') }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+    {% include 'journal_form.twig' with {journal: null, accounts: record.accounts, base_fraction_digits: record.base_fraction_digits} %}
+</dialog>
+{% endif %}
+{% endif %}
+<footer>{{ t('app') }}</footer>
+<template id="icon-close-template">{{ icons.icon('x') }}</template>
+{% if notice %}<div class="toast-region" aria-live="polite"><div class="toast toast-{{ notice.type }}" role="{{ notice.type == 'error' ? 'alert' : 'status' }}">{{ notice.message }}</div></div>{% endif %}
 </body>
 </html>

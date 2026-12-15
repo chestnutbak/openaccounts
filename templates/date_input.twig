@@ -1,0 +1,1 @@
+<input type="hidden" name="_date_format" value="{{ format }}"><input type="date" {% if name %}name="{{ name }}"{% endif %} {% if bulk %}data-bulk-field="date" aria-label="{{ t('date') }}"{% endif %} value="{{ value }}" data-ui-date min="1000-01-01" max="9999-12-31" {% if required %}required{% endif %}>

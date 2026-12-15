@@ -1,0 +1,21 @@
+{% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
+{% block content %}
+<div class="page-heading"><h1>{{ t('categories') }}</h1><p class="context-subtitle">{{ t('categories_help') }}</p></div>
+<section class="section-card"><div class="section-card-header"><div><h2>{{ t('categories') }}</h2><p>{{ t('categories_help') }}</p></div><a class="button-secondary" href="#new-category">{{ icons.icon('plus') }} {{ t('add_category') }}</a></div>
+<div class="scroll"><table><thead><tr><th>{{ t('name') }}</th><th>{{ t('category') }}</th><th>{{ t('status') }}</th><th>{{ t('actions') }}</th></tr></thead><tbody>
+{% for category in categories %}
+<tr><td>{{ category.name }}</td><td>{{ t('category.' ~ category.category) }}</td><td><span class="status-pill {{ category.active ? 'status-pill-active' : 'status-pill-archived' }}">{{ t(category.active ? 'active' : 'inactive') }}</span></td><td>
+<div class="row-actions"><details class="row-edit"><summary class="button-secondary" aria-label="{{ t('edit_category') }}: {{ category.name }}">{{ t('edit') }}</summary><form method="post" data-direct-submit>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ category.id }}"><input type="hidden" name="action" value="edit">
+<label>{{ t('name') }}<input name="name" value="{{ category.name }}" required maxlength="160"></label>
+<label>{{ t('status') }}<select name="active"><option value="1" {{ category.active ? 'selected' : '' }}>{{ t('active') }}</option><option value="0" {{ not category.active ? 'selected' : '' }}>{{ t('inactive') }}</option></select></label>
+<button class="button-primary">{{ t('save') }}</button></form></details></div></td></tr>
+{% else %}<tr><td colspan="4">{{ t('select') }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+<section id="new-category"><h2>{{ t('add_category') }}</h2><form method="post" data-direct-save>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add">
+<label>{{ t('category') }}<select name="category"><option value="income">{{ t('category.income') }}</option><option value="expense">{{ t('category.expense') }}</option></select></label>
+<label>{{ t('name') }}<input name="name" required maxlength="160"></label>
+<button class="button-primary">{{ t('save') }}</button></form></section>
+{% endblock %}

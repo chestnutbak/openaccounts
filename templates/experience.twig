@@ -1,0 +1,20 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('experience') }}</h1>
+<p class="context-subtitle">{{ t('experience_description') }}</p>
+{% if company.experience_mode is defined %}
+<form method="post" data-apply-target="experience">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>{{ t('experience_mode') }}
+        <select name="experience_mode">
+            <option value="simple" {{ company.experience_mode == 'simple' ? 'selected' : '' }}>{{ t('experience_simple') }}</option>
+            <option value="full" {{ company.experience_mode == 'full' ? 'selected' : '' }}>{{ t('experience_full') }}</option>
+        </select>
+    </label>
+    <p>{{ t('experience_help') }}</p>
+    <label><input type="checkbox" name="foreign_currency_enabled" value="1" {{ company.foreign_currency_enabled ? 'checked' : '' }}> {{ t('foreign_currency_enabled') }}</label>
+    <p>{{ t('foreign_currency_help') }}</p>
+    <button class="button-primary">{{ t('save') }}</button>
+</form>
+{% else %}<p role="status">{{ t('experience_upgrade') }}</p>{% endif %}
+{% endblock %}

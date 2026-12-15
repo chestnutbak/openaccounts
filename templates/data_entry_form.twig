@@ -1,0 +1,13 @@
+<form method="post" action="{{ url('/entry') }}" enctype="multipart/form-data" data-entry-form>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}">
+<label>{{ t('entry_type') }}<select name="kind" required><option value="in"{% if entry_kind == 'in' %} selected{% endif %}>{{ t('income') }}</option><option value="out"{% if entry_kind == 'out' %} selected{% endif %}>{{ t('expenses') }}</option></select></label>
+<div class="modal-form-grid"><label>{{ t('date') }}<input type="date" name="date" value="{{ today }}" min="1000-01-01" max="9999-12-31" required></label>
+<label>{{ t('amount') }}<span class="amount-input"><span>{{ currency_symbol(company.base_currency) }}</span><input name="amount" inputmode="decimal" required></span></label></div>
+<label>{{ t('description') }}<input name="description" maxlength="255" required></label>
+<div class="modal-form-grid">
+<label>{{ t('entry_account') }}<select name="account" required><option value=""></option>{% for account in entry_options.accounts %}<option value="{{ account.id }}">{{ account.name }}</option>{% endfor %}</select></label>
+<label>{{ t('entry_fund') }}<select name="fund" required><option value=""></option>{% for fund in entry_options.funds %}<option value="{{ fund.id }}" data-entry-account="{{ fund.account_id }}">{{ fund.name }} — {% for account in entry_options.accounts %}{% if account.id == fund.account_id %}{{ account.name }}{% endif %}{% endfor %}</option>{% endfor %}</select></label>
+</div>
+<label>{{ t('category') }}<select name="other" required><option value=""></option>{% for category in entry_options.categories %}<option value="{{ category.id }}" data-entry-kind="{{ category.category == 'income' ? 'in' : 'out' }}">{{ category.name }} ({{ category.category == 'income' ? t('income') : t('expenses') }})</option>{% endfor %}</select></label>
+<label>{{ t('entry_receipt') }}<input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf"></label>
+<div class="modal-footer"><div class="modal-footer-end"><button type="submit" class="button-primary">{{ t('save') }}</button></div></div></form>

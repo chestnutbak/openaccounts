@@ -1,0 +1,9 @@
+{% extends 'base.twig' %}
+{% block content %}
+<h1>{{ t('corrections') }}</h1>
+<p>{{ t('corrections_intro') }}</p>
+<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('correction_reason') }}</th><th>{{ t('correction_requester') }}</th><th>{{ t('status') }}</th></tr></thead><tbody>
+{% for item in corrections %}<tr><td>{{ item.created_at|display_timestamp }}</td><td><a href="{{ url('/corrections/' ~ item.id) }}">{{ item.reason }}</a></td><td>{{ item.requester }}</td><td><span class="status-pill {{ item.status == 'approved' ? 'status-pill-active' : (item.status == 'rejected' ? 'status-pill-archived' : '') }}">{{ t('correction_status_' ~ item.status) }}</span></td></tr>
+{% else %}<tr><td colspan="4">{{ t('correction_none') }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% endblock %}

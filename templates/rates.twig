@@ -1,14 +1,14 @@
 {% extends 'base.twig' %}
 {% block content %}
 <h1>{{ t('rates') }}</h1><p>{{ t('rate_help') }}</p>
-<table><thead><tr><th>{{ t('date') }}</th><th>{{ t('currency') }}</th><th>{{ t('rate') }}</th></tr></thead><tbody>
-{% for rate in rates %}<tr><td>{{ rate.rate_date }}</td><td>{{ rate.currency }}</td><td>{{ rate.rate }}</td></tr>{% endfor %}
-</tbody></table>
+<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('currency') }}</th><th class="numeric">{{ t('rate') }}</th></tr></thead><tbody>
+{% for rate in rates %}<tr><td>{{ rate.rate_date|display_date }}</td><td>{{ rate.currency }}</td><td class="numeric">{{ rate.rate }}</td></tr>{% endfor %}
+</tbody></table></div>
 {% if user.role != 'reader' %}
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
-<label>{{ t('date') }}<input type="date" name="date" value="{{ today }}" required></label>
+<form method="post" data-direct-save><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>{{ t('date') }}{{ date_input('date', today) }}</label>
 <label>{{ t('currency') }}<input name="currency" maxlength="3" required></label>
 <label>{{ t('rate') }}<input name="rate" inputmode="decimal" required></label>
-<p>{{ t('decimal_help') }} {{ separator }}</p><button>{{ t('save') }}</button></form>
+<p>{{ t('decimal_help') }} {{ separator }}</p><button class="button-primary">{{ t('save') }}</button></form>
 {% endif %}
 {% endblock %}

@@ -1,0 +1,93 @@
+{% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
+{% import 'money_forms.twig' as money %}
+{% import _self as conversion %}
+{% macro form(kind, csrf, request_key, funds, money_accounts, today, company, modal) %}
+<form method="post" {% if modal %}data-direct-submit data-conversion-form="{{ kind }}"{% if kind == 'account_to_fund' %} hidden{% endif %}{% endif %}>
+<input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="action" value="convert"><input type="hidden" name="kind" value="{{ kind }}">
+{% if kind == 'fund_to_account' %}
+<label>{{ t('fund') }}<select name="source" required><option value="">{{ t('select') }}</option>{% for fund in funds %}{% if fund.active and fund.account_id %}<option value="{{ fund.id }}" data-name="{{ fund.name }}" data-balance="{{ fund.balance|money(company.base_currency) }}">{{ fund.name }} &mdash; {{ fund.account }} &mdash; {{ fund.balance|money(company.base_currency) }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t('money_name') }}<input name="name" required maxlength="160"></label>
+<label>{{ t('money_account_type') }}<select name="account_type">{% for type in ['bank','savings','cash','other'] %}<option value="{{ type }}">{{ t('money_type.' ~ type) }}</option>{% endfor %}</select></label>
+{% else %}
+<input type="hidden" name="account_type" value="">
+<label>{{ t('money_choose') }}<select name="source" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t('destination_account') }}<select name="destination" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label>
+<label>{{ t('fund_name') }}<input name="name" required maxlength="160"></label>
+{% endif %}
+<label>{{ t('date') }}{{ date_input('date', today) }}</label>
+{% if modal and kind == 'fund_to_account' %}<p class="field-help" data-conversion-summary data-template="{{ t('conversion_fund_summary') }}" aria-live="polite" hidden></p>{% endif %}
+{% if modal %}<div class="modal-footer"><div class="modal-footer-end"><button type="button" class="button-secondary" data-close-dialog>{{ t('cancel') }}</button><button class="button-primary">{{ t('convert') }}</button></div></div>
+{% else %}<button class="button-primary">{{ t('convert') }}</button>{% endif %}
+</form>
+{% endmacro %}
+{% block content %}
+<div class="page-heading"><h1>{{ t('admin_money') }}</h1><p class="context-subtitle">{{ t('admin_money_description') }}</p></div>
+<div class="info-banner">{{ t('archive_help') }}</div>
+<section class="section-card">
+<div class="section-card-header"><div><h2>{{ t('bank_cash_accounts') }}</h2><p>{{ t('bank_cash_accounts_help') }}</p></div>
+<button type="button" class="button-primary" data-open-dialog="money-add_account">{{ icons.icon('plus') }} {{ t('add_money_account') }}</button></div>
+<div class="scroll"><table><thead><tr><th>{{ t('money_name') }}</th><th>{{ t('money_account_type') }}</th><th>{{ t('status') }}</th><th class="numeric">{{ t('money_balance') }}</th><th>{{ t('actions') }}</th></tr></thead><tbody>
+{% for account in money_accounts %}
+{% set blocking_funds = false %}{% if account_funds_available %}{% for fund in funds %}{% if fund.account_id == account.id and not fund.empty %}{% set blocking_funds = true %}{% endif %}{% endfor %}{% endif %}
+{% set archive_hint = account.balance != 0 ? t('archive_zero_help') : (blocking_funds ? t('archive_funds_first') : '') %}
+<tr><td>{{ account.name }}</td><td>{{ t('money_type.' ~ account.account_type) }}</td>
+<td><span class="status-pill {{ account.active ? 'status-pill-active' : 'status-pill-archived' }}">{{ t(account.active ? 'active' : 'archived') }}</span></td>
+<td class="numeric {{ account.balance < 0 ? 'amount-negative' : '' }}">{{ account.balance|money(company.base_currency) }}</td><td>
+<div class="row-actions">
+<details class="row-edit"><summary class="button-secondary" aria-label="{{ t('edit_account') }}: {{ account.name }}">{{ t('edit') }}</summary>
+<form method="post" data-direct-submit><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ account.id }}"><input type="hidden" name="action" value="rename_account"><label>{{ t('money_name') }}<input name="name" value="{{ account.name }}" required maxlength="160"></label><button class="button-primary">{{ t('save') }}</button></form></details>
+<form method="post" data-direct-submit><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ account.id }}"><button class="button-secondary" name="action" value="{{ account.active ? 'archive_account' : 'restore_account' }}" {% if account.active and archive_hint %}disabled title="{{ archive_hint }}" aria-describedby="account-hint-{{ account.id }}"{% endif %}>{{ t(account.active ? 'archive' : 'restore') }}</button></form>
+</div>{% if account.active and archive_hint %}<small class="row-hint" id="account-hint-{{ account.id }}">{{ archive_hint }}</small>{% endif %}
+</td></tr>
+{% else %}<tr><td colspan="5">{{ t('money_empty') }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% if fund_report %}
+<section class="section-card"><div class="section-card-header"><div><h2>{{ t('designated_funds') }}</h2><p>{{ t('funds_help') }}</p></div><button type="button" class="button-secondary" data-open-dialog="money-add_fund">{{ icons.icon('plus') }} {{ t('add_fund') }}</button></div>
+<div class="scroll"><table><thead><tr><th>{{ t('fund_name') }}</th>{% if account_funds_available %}<th>{{ t('linked_account') }}</th>{% endif %}<th>{{ t('status') }}</th><th class="numeric">{{ t('money_balance') }}</th><th>{{ t('actions') }}</th></tr></thead><tbody>
+{% for fund in funds %}
+{% set unassigned = account_funds_available and fund.account_id is null and not fund.is_default %}
+{% set archive_hint = fund.is_default ? t('general_fund_required') : (not fund.empty ? t('archive_zero_help') : '') %}
+<tr><td>{{ fund.name }} {% if fund.is_default %}<span class="status-pill status-pill-default">{{ t('default') }}</span>{% endif %}</td>{% if account_funds_available %}<td>{{ fund.account ?? t('unassigned') }}</td>{% endif %}
+<td><span class="status-pill {{ fund.active ? 'status-pill-active' : 'status-pill-archived' }}">{{ t(fund.active ? 'active' : 'archived') }}</span></td>
+<td class="numeric {{ fund.balance < 0 ? 'amount-negative' : '' }}">{{ fund.balance|money(company.base_currency) }}</td><td>
+<div class="row-actions"><details class="row-edit"><summary class="button-secondary" aria-label="{{ t('edit_fund') }}: {{ fund.name }}{% if fund.account %} — {{ fund.account }}{% endif %}">{{ t('edit') }}</summary>
+<form method="post" data-direct-submit><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ fund.id }}"><input type="hidden" name="action" value="rename_fund"><label>{{ t('fund_name') }}<input name="name" value="{{ fund.name }}" required maxlength="160"></label><button class="button-primary">{{ t('save') }}</button></form>
+{% if unassigned %}<form method="post" data-direct-submit><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ fund.id }}"><label>{{ t('linked_account') }}<select name="account" required><option value="">{{ t('select') }}</option>{% for account in money_accounts %}{% if account.active %}<option value="{{ account.id }}">{{ account.name }}</option>{% endif %}{% endfor %}</select></label><button class="button-secondary" name="action" value="assign_fund">{{ t('assign_fund') }}</button></form>{% endif %}
+</details>
+{% if archive_funds_available and not unassigned %}<form method="post" data-direct-submit><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="id" value="{{ fund.id }}"><button class="button-secondary" name="action" value="{{ fund.active ? 'archive_fund' : 'restore_fund' }}" {% if fund.active and archive_hint %}disabled title="{{ archive_hint }}" aria-describedby="fund-hint-{{ fund.id }}"{% endif %}>{{ t(fund.active ? 'archive' : 'restore') }}</button></form>{% endif %}
+</div>{% if archive_funds_available and not unassigned and fund.active and archive_hint %}<small class="row-hint" id="fund-hint-{{ fund.id }}">{{ archive_hint }}</small>{% endif %}
+</td></tr>
+{% else %}<tr><td colspan="{{ account_funds_available ? 5 : 4 }}">{{ t('fund_empty') }}</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endif %}
+{% if account_funds_available %}
+<section class="section-card"><div class="section-card-header"><div><h2>{{ t('conversions') }}</h2><p>{{ t('conversions_help') }}</p></div><button type="button" class="button-secondary" data-open-dialog="convert-structure">{{ t('convert_structure') }}</button></div></section>
+<dialog class="modal" id="convert-structure" aria-labelledby="convert-structure-title">
+<div class="dialog-heading"><h2 id="convert-structure-title">{{ t('convert_structure') }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+<fieldset class="conversion-choice"><legend>{{ t('conversion_direction') }}</legend>
+<label><input type="radio" name="conversion_choice" value="fund_to_account" checked> {{ t('fund_to_account') }}</label>
+<label><input type="radio" name="conversion_choice" value="account_to_fund"> {{ t('account_to_fund') }}</label>
+</fieldset>
+{{ conversion.form('fund_to_account', csrf, request_key, funds, money_accounts, today, company, true) }}
+{{ conversion.form('account_to_fund', csrf, request_key, funds, money_accounts, today, company, true) }}
+</dialog>
+<noscript><section class="section-card"><div class="section-card-body">
+<h3>{{ t('fund_to_account') }}</h3>{{ conversion.form('fund_to_account', csrf, request_key, funds, money_accounts, today, company, false) }}
+<h3>{{ t('account_to_fund') }}</h3>{{ conversion.form('account_to_fund', csrf, request_key, funds, money_accounts, today, company, false) }}
+</div></section></noscript>
+{% endif %}
+{% set actions = {'add_account':'add_money_account'} %}
+{% if fund_report %}{% set actions = actions|merge({'add_fund':'add_fund'}) %}{% else %}<p>{{ t('funds_upgrade') }}</p>{% endif %}
+{% for kind, label in actions %}
+<dialog class="modal" id="money-{{ kind }}" aria-labelledby="money-{{ kind }}-title">
+    <div class="dialog-heading"><h2 id="money-{{ kind }}-title">{{ t(label) }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+    {{ money.form(kind, csrf, request_key, company, today, separator, money_accounts, [], fund_report, account_funds_available, true) }}
+</dialog>
+{% endfor %}
+<noscript>
+{% for kind, label in actions %}
+<details><summary>{{ t(label) }}</summary>{{ money.form(kind, csrf, request_key, company, today, separator, money_accounts, [], fund_report, account_funds_available) }}</details>
+{% endfor %}
+</noscript>
+{% endblock %}

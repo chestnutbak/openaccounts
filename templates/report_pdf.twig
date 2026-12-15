@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="{{ language }}" dir="{{ direction }}">
+<head>
+<meta charset="utf-8">
+<title>{{ company.name }} — {{ t('financial_reports') }}</title>
+<style>
+@page { margin: 28pt; }
+body { font-family: sarabun, sans-serif; font-size: 9pt; color: #172635; }
+h1 { font-size: 18pt; } h2 { font-size: 13pt; margin-top: 20pt; } h3 { font-size: 10pt; }
+p { margin: 5pt 0; } a { color: inherit; text-decoration: none; }
+table { width: 100%; border-collapse: collapse; margin: 8pt 0; table-layout: auto; }
+th, td { padding: 4pt; border-bottom: 0.5pt solid #cbd5da; text-align: left; vertical-align: top; }
+th { font-weight: bold; } .numeric { text-align: right; white-space: nowrap; }
+thead { display: table-header-group; } tr { page-break-inside: avoid; }
+dt { font-weight: bold; } dd { margin: 0 0 5pt; } .amount-negative { color: #a12626; }
+.section-card { margin-bottom: 12pt; } .context-subtitle, small { color: #536978; }
+</style>
+</head>
+<body>
+<p>{{ company.name }}</p>
+{% block content %}{% endblock %}
+</body>
+</html>

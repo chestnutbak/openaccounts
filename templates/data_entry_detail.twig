@@ -1,0 +1,12 @@
+{% extends 'data_entry_base.twig' %}
+{% block content %}
+<h1>{{ t('entry_details') }}</h1>
+<p>{{ journal.entry_date|display_date }} — {{ journal.description }} ({{ journal.status }})</p>
+<table><thead><tr><th>{{ t('entry_account') }}</th><th>{{ t('entry_side') }}</th><th>{{ t('amount') }}</th></tr></thead><tbody>
+{% for line in lines %}<tr><td>{{ line.name }}</td><td>{{ line.side }}</td><td>{{ line.amount|money(line.currency) }}</td></tr>{% endfor %}
+</tbody></table>
+<h2>{{ t('entry_receipts') }}</h2>
+{% if receipts %}<ul>{% for receipt in receipts %}<li><a href="{{ url('/entry/receipts/' ~ receipt.id) }}">{{ t('entry_receipt') }} {{ receipt.id }}</a></li>{% endfor %}</ul>{% else %}<p>{{ t('entry_none') }}</p>{% endif %}
+{% if journal.status == 'posted' %}<form method="post" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="request_key" value="{{ request_key }}"><label>{{ t('entry_receipt') }}<input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf" required></label><button>{{ t('save') }}</button></form>{% endif %}
+<p><a href="{{ url('/') }}">{{ t('back') }}</a></p>
+{% endblock %}

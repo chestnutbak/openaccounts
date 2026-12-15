@@ -1,0 +1,21 @@
+{% import 'money_forms.twig' as money %}
+{% import 'icons.twig' as icons %}
+{% for kind, label in {'in':'money_in', 'out':'money_out'} %}
+<dialog class="modal" id="money-{{ kind }}" data-global-record aria-labelledby="money-{{ kind }}-title">
+    <div class="dialog-heading"><h2 id="money-{{ kind }}-title">{{ t(label) }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+    {% if active_count == 0 %}<p>{{ t('money_no_account_action') }}</p>{% endif %}
+    {{ money.form(kind, csrf, request_key, company, today, separator, money_accounts, accounts, fund_report, account_funds_available, true) }}
+</dialog>
+{% endfor %}
+<dialog class="modal" id="money-transfer" data-global-record aria-labelledby="money-transfer-title">
+    <div class="dialog-heading"><h2 id="money-transfer-title">{{ t('transfer') }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>
+    {% if active_count < 2 and not fund_transfer_possible %}<p>{{ t('transfer_second_account_help') }}</p>{% endif %}
+    {% if active_count >= 2 or fund_transfer_possible %}
+    <div class="segmented-control" role="tablist" aria-label="{{ t('transfer') }}" data-segmented-tabs>
+        <button type="button" role="tab" id="transfer-funds-tab" aria-controls="transfer-funds-panel" aria-selected="{{ fund_transfer_possible ? 'true' : 'false' }}" data-segment-target="transfer-funds-panel" {{ not fund_transfer_possible ? 'disabled tabindex="-1"' : '' }}>{{ t('transfer_funds') }}</button>
+        {% if active_count < 2 %}<span class="segmented-disabled" tabindex="0" aria-describedby="transfer-account-hint">{% endif %}<button type="button" role="tab" id="transfer-accounts-tab" {% if active_count >= 2 %}aria-controls="transfer-accounts-panel"{% endif %} aria-selected="{{ fund_transfer_possible ? 'false' : 'true' }}" data-segment-target="transfer-accounts-panel" {{ active_count < 2 ? 'disabled' : '' }} {{ fund_transfer_possible ? 'tabindex="-1"' : '' }}>{{ t('transfer_accounts') }}</button>{% if active_count < 2 %}<span class="segmented-tooltip" role="tooltip" id="transfer-account-hint">{{ t('transfer_second_account_help') }}</span></span>{% endif %}
+    </div>
+    {% if fund_transfer_possible %}<div id="transfer-funds-panel" role="tabpanel" aria-labelledby="transfer-funds-tab">{{ money.form('fund_transfer', csrf, request_key, company, today, separator, money_accounts, accounts, fund_report, account_funds_available, true) }}</div>{% endif %}
+    {% if active_count >= 2 %}<div id="transfer-accounts-panel" role="tabpanel" aria-labelledby="transfer-accounts-tab" {{ fund_transfer_possible ? 'hidden' : '' }}>{{ money.form('transfer', csrf, request_key, company, today, separator, money_accounts, accounts, fund_report, account_funds_available, true) }}</div>{% endif %}
+    {% endif %}
+</dialog>
