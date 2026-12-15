@@ -171,7 +171,10 @@ final class Installer
             if ((int) $version === 18 && $target >= 19 && $target <= 21) {
                 return true;
             }
-            if ((int) $version === 19 && $target === 20) {
+            if ((int) $version === 19 && $target >= 20 && $target <= 21) {
+                return true;
+            }
+            if ((int) $version === 20 && $target === 21) {
                 return true;
             }
             if ((int) $version !== $target) {
