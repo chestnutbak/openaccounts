@@ -338,12 +338,14 @@ final class DataEntryHttpTest extends TestCase
     public function testDashboardMigrationReplaysFrom18AndDetectsIncompleteDdl(): void
     {
         $this->db->exec('DROP TABLE equity_classifications, data_entry_dashboard_preferences');
+        RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 18 WHERE id = 1');
         $installer = new Installer($this->db, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
         self::assertTrue($installer->installed());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
         self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertTrue($installer->installed());
+        RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 18 WHERE id = 1');
         $this->expectExceptionMessage('data entry dashboard migration is incomplete');
         $installer->installed();

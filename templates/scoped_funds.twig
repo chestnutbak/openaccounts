@@ -38,7 +38,7 @@
 <section class="section-card">
     <div class="section-card-header"><div><h2>{{ t('report_income_expense') }}</h2><p>{{ t('scoped_fund_report_help') }}</p></div></div>
     <div class="scroll"><table><thead><tr><th>{{ t('category') }}</th><th>{{ t('scoped_kind') }}</th><th class="numeric">{{ t('amount') }}</th></tr></thead><tbody>
-    {% for row in statement.rows %}<tr><td>{{ row.name }}</td><td>{{ t(row.category) }}</td><td class="numeric">{{ row.amount|money(company.base_currency) }}</td></tr>
+    {% for row in statement.rows %}<tr><td>{{ row.name }}</td><td>{{ t('category.' ~ row.category) }}</td><td class="numeric">{{ row.amount|money(company.base_currency) }}</td></tr>
     {% else %}<tr><td colspan="3">{{ t('scoped_no_activity') }}</td></tr>{% endfor %}
     </tbody></table></div>
 </section>

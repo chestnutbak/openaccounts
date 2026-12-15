@@ -340,11 +340,13 @@ final class LedgerTest extends TestCase
     public function testEquityMigrationUpgradesAndDetectsPartialDdl(): void
     {
         $this->db->exec('DROP TABLE equity_classifications');
+        RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 19 WHERE id = 1');
         self::assertTrue($this->installer->installed());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
         self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM equity_classifications')->fetchColumn());
         self::assertTrue($this->installer->installed());
+        RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 19 WHERE id = 1');
         $this->expectExceptionMessage('equity classification migration is incomplete');
         $this->installer->installed();
@@ -372,11 +374,13 @@ final class LedgerTest extends TestCase
     public function testCashFlowMigrationStartsUnclassifiedAndDetectsPartialUpgrade(): void
     {
         $this->db->exec('DROP TABLE equity_classifications, data_entry_dashboard_preferences, cash_flow_classifications');
+        RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 17 WHERE id = 1');
         self::assertTrue($this->installer->installed());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
         self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM cash_flow_classifications')->fetchColumn());
         self::assertTrue($this->installer->installed());
+        RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 17 WHERE id = 1');
         try {
             $this->installer->installed();

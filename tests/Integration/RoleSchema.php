@@ -15,6 +15,12 @@ final class RoleSchema
         $db->exec("ALTER TABLE users $drop users_role_allowed, ADD CONSTRAINT users_role_legacy CHECK (role IN ('admin', 'accountant', 'reader'))");
     }
 
+    public static function withoutScopedRoles(PDO $db): void
+    {
+        $drop = str_contains((string) $db->query('SELECT VERSION()')->fetchColumn(), 'MariaDB') ? 'DROP CONSTRAINT' : 'DROP CHECK';
+        $db->exec("ALTER TABLE users $drop users_role_allowed, ADD CONSTRAINT users_role_allowed CHECK (role IN ('admin', 'accountant', 'reader', 'data_entry'))");
+    }
+
     public static function permitUnexpectedRoles(PDO $db): void
     {
         $drop = str_contains((string) $db->query('SELECT VERSION()')->fetchColumn(), 'MariaDB') ? 'DROP CONSTRAINT' : 'DROP CHECK';
