@@ -14,9 +14,12 @@
     {% endfor %}
 {% endif %}>
 <header>
-    <a class="brand" href="{{ url('/') }}">{{ icons.icon('journal-check') }} <span>{{ t('app') }}</span></a>
+    <a class="brand" href="{{ url(user and user.role in ['fund_lead', 'board_viewer'] ? '/my-funds' : '/') }}">{{ icons.icon('journal-check') }} <span>{{ t('app') }}</span></a>
     {% if user %}
     <nav aria-label="{{ t('app') }}">
+        {% if user.role in ['fund_lead', 'board_viewer'] %}
+        <a href="{{ url('/my-funds') }}"{% if current_path == '/my-funds' %} aria-current="page"{% endif %}>{{ icons.icon('wallet2') }} <span>{{ t('my_funds') }}</span></a>
+        {% else %}
         {% for item in [
             {path: '/', key: 'home', icon: 'journal-text'},
             {path: '/money', key: 'money', icon: 'wallet2'},
@@ -28,7 +31,7 @@
         <a href="{{ url(item.path) }}"{% if active %} aria-current="page"{% endif %}>{{ icons.icon(item.icon) }} <span>{{ t(item.key) }}</span></a>
         {% endif %}
         {% endfor %}
-        {% if corrections_available and user.role != 'reader' %}<a href="{{ url('/corrections') }}"{% if current_path starts with '/corrections' %} aria-current="page"{% endif %}>{{ t('corrections') }}</a>{% endif %}
+        {% if corrections_available and user.role in ['admin', 'accountant'] %}<a href="{{ url('/corrections') }}"{% if current_path starts with '/corrections' %} aria-current="page"{% endif %}>{{ t('corrections') }}</a>{% endif %}
         {% if (company.experience_mode|default('simple') == 'full') or company.foreign_currency_enabled|default(false) %}
         <details class="more-tools">
             <summary{% if current_path in ['/accounts', '/rates', '/fx'] %} class="menu-active"{% endif %}>{{ t('more_tools') }} {{ icons.icon('chevron-down') }}</summary>
@@ -49,6 +52,7 @@
         <a href="{{ url('/admin') }}"{% if current_path in ['/admin', '/admin/money', '/admin/categories', '/admin/experience', '/admin/about', '/admin/modules', '/admin/updates', '/periods', '/settings', '/users', '/audit'] %} aria-current="page"{% endif %}>{{ icons.icon('gear') }} <span>{{ t('admin') }}</span></a>
         {% else %}
         <a href="{{ url('/audit') }}"{% if current_path == '/audit' %} aria-current="page"{% endif %}>{{ icons.icon('shield-check') }} <span>{{ t('audit') }}</span></a>
+        {% endif %}
         {% endif %}
     </nav>
     {% if record %}

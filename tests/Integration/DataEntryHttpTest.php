@@ -258,7 +258,7 @@ final class DataEntryHttpTest extends TestCase
         }
     }
 
-    public function testAdministratorCanAssignDataEntryButNotFundLead(): void
+    public function testAdministratorCanAssignDataEntryAndFundLead(): void
     {
         $_SESSION['user'] = 1;
         $page = $this->request('GET', '/users');
@@ -266,7 +266,8 @@ final class DataEntryHttpTest extends TestCase
         self::assertStringContainsString('value="data_entry"', (string) $page->getBody());
         $reader = $this->ledger->addUser(1, 'Reader', 'reader@example.test', 'fixture-password-only', 'reader');
         $change = ['csrf' => $_SESSION['csrf'], 'action' => 'change_role', 'id' => (string) $reader, 'role' => 'fund_lead'];
-        self::assertSame(400, $this->request('POST', '/users', $change)->getStatusCode());
+        self::assertSame(303, $this->request('POST', '/users', $change)->getStatusCode());
+        self::assertSame('fund_lead', $this->db->query('SELECT role FROM users WHERE id = '.$reader)->fetchColumn());
         $change['role'] = 'data_entry';
         self::assertSame(303, $this->request('POST', '/users', $change)->getStatusCode());
         self::assertSame('data_entry', $this->db->query('SELECT role FROM users WHERE id = '.$reader)->fetchColumn());
@@ -341,7 +342,7 @@ final class DataEntryHttpTest extends TestCase
         $installer = new Installer($this->db, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
         self::assertTrue($installer->installed());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(20, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertTrue($installer->installed());
         $this->db->exec('UPDATE installation SET schema_version = 18 WHERE id = 1');
         $this->expectExceptionMessage('data entry dashboard migration is incomplete');

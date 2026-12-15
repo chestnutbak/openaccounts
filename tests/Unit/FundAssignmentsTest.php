@@ -20,7 +20,7 @@ final class FundAssignmentsTest extends TestCase
         self::assertSame([2, 9], FundAssignments::parse(['9', '2']));
     }
 
-    public function testStagingFormShowsNoEnabledScopedRoles(): void
+    public function testUserFormOffersScopedRolesAndFundAssignments(): void
     {
         $root = dirname(__DIR__, 2);
         $loader = new FilesystemLoader($root.'/templates');
@@ -36,17 +36,19 @@ final class FundAssignmentsTest extends TestCase
             'record' => null, 'csrf' => 'token', 'current_path' => '/users',
             'notice' => null, 'updates' => null, 'recovery_count' => 0,
             'recovery_notice_enabled' => false, 'corrections_available' => false,
-            'data_entry_available' => true, 'fund_assignments_available' => true,
-            'users' => [['id' => 2, 'name' => 'Reader', 'email' => 'reader@example.test', 'role' => 'reader']],
+            'data_entry_available' => true, 'scoped_roles_available' => true, 'fund_assignments_available' => true,
+            'users' => [['id' => 2, 'name' => 'Board member', 'email' => 'board@example.test', 'role' => 'board_viewer']],
             'assignment_funds' => [['id' => 4, 'name' => '<Designated>', 'account' => 'Bank'], ['id' => 5, 'name' => 'Other', 'account' => 'Cash']],
             'fund_assignments' => [2 => [4]],
+            'fund_expense_assignments' => [],
         ]);
         self::assertStringContainsString('name="funds[]" value="4" checked', $html);
         self::assertStringContainsString('name="funds[]" value="5"', $html);
         self::assertStringContainsString('&lt;Designated&gt;', $html);
-        self::assertStringContainsString('assignments grant no access', $html);
-        self::assertStringNotContainsString('value="fund_lead"', $html);
-        self::assertStringNotContainsString('value="board_viewer"', $html);
+        self::assertStringContainsString('Scoped users can access only their assigned designated funds', $html);
+        self::assertStringContainsString('value="fund_lead"', $html);
+        self::assertStringContainsString('value="board_viewer"', $html);
+        self::assertStringNotContainsString('name="expense_funds[]"', $html);
     }
 
     #[DataProvider('invalidAssignments')]

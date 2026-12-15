@@ -97,7 +97,7 @@ final class InstallerHttpTest extends TestCase
         self::assertStringContainsString('name="email"', (string) $login->getBody());
         self::assertStringNotContainsString('record-menu', (string) $login->getBody());
         self::assertSame('Fresh installer', $this->db->query('SELECT name FROM company WHERE id=1')->fetchColumn());
-        self::assertSame(20, (int) $this->db->query('SELECT schema_version FROM installation WHERE id=1')->fetchColumn());
+        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id=1')->fetchColumn());
         self::assertSame(1, (int) $this->db->query('SELECT COUNT(*) FROM users WHERE role = "admin"')->fetchColumn());
         self::assertSame(403, $app->handle($get, new Response())->getStatusCode());
         self::assertSame(403, $app->handle($post->withParsedBody($input), new Response())->getStatusCode());

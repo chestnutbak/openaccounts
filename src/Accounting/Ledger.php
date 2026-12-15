@@ -113,17 +113,18 @@ final class Ledger
      * @param callable(): T $operation
      * @return T
      */
-    private function write(int $actor, callable $operation, bool $admin = false, bool $dataEntry = false): mixed
+    private function write(int $actor, callable $operation, bool $admin = false, bool $dataEntry = false, bool $fundLead = false): mixed
     {
-        return Database::transaction($this->db, function () use ($actor, $operation, $admin, $dataEntry): mixed {
+        return Database::transaction($this->db, function () use ($actor, $operation, $admin, $dataEntry, $fundLead): mixed {
             // One company lock serializes posting, FX positions, account changes, and period locks.
             $this->db->query('SELECT id FROM company WHERE id = 1 FOR UPDATE')->fetch();
             $user = $this->db->prepare('SELECT role FROM users WHERE id = ? FOR UPDATE');
             $user->execute([$actor]);
             $role = $user->fetchColumn();
-            $allowed = $admin ? ['admin'] : ($dataEntry ? ['admin', 'accountant', 'data_entry'] : ['admin', 'accountant']);
+            $allowed = $admin ? ['admin'] : ($fundLead ? ['fund_lead'] : ($dataEntry ? ['admin', 'accountant', 'data_entry'] : ['admin', 'accountant']));
             if (!in_array($role, $allowed, true)
-                || ($role === 'data_entry' && (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 17)) {
+                || ($role === 'data_entry' && (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 17)
+                || ($role === 'fund_lead' && (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 21)) {
                 throw new AccountingError('You do not have permission to change this data.');
             }
             return $operation();
@@ -256,6 +257,9 @@ final class Ledger
             if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 17) {
                 $roles[] = 'data_entry';
             }
+            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 21) {
+                $roles = array_merge($roles, ['fund_lead', 'board_viewer']);
+            }
             if (trim($name) === '' || mb_strlen($name) > 160 || !filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 254 || strlen($password) < 12 || strlen($password) > 72 || !in_array($role, $roles, true)) {
                 throw new AccountingError('Invalid user details. Passwords require 12 to 72 bytes.');
             }
@@ -278,6 +282,9 @@ final class Ledger
             if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 17) {
                 $roles[] = 'data_entry';
             }
+            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 21) {
+                $roles = array_merge($roles, ['fund_lead', 'board_viewer']);
+            }
             if (!in_array($role, $roles, true)) {
                 throw new AccountingError('Choose an available user role.');
             }
@@ -297,6 +304,11 @@ final class Ledger
                 }
             }
             $this->db->prepare('UPDATE users SET role = ? WHERE id = ?')->execute([$role, $userId]);
+            if ($role === 'board_viewer') {
+                $this->db->prepare('UPDATE user_fund_access SET can_create_expense = 0 WHERE user_id = ?')->execute([$userId]);
+            } elseif (!in_array($role, ['fund_lead'], true)) {
+                $this->db->prepare('DELETE FROM user_fund_access WHERE user_id = ?')->execute([$userId]);
+            }
             Database::audit($this->db, $actor, 'user.role_changed', ['user' => $userId, 'before' => $previous, 'after' => $role]);
         }, true);
     }
@@ -846,6 +858,25 @@ final class Ledger
             $user->execute([$actor]);
             return $this->recordMoneyLocked($actor, $kind, $accountId, $otherId, $date, $description, $amount, $key, $fund, $toFund, $user->fetchColumn() === 'data_entry');
         }, false, in_array($kind, ['in', 'out'], true) && $toFund === null);
+    }
+
+    public function recordFundLeadExpense(int $actor, int $fundId, int $accountId, int $categoryId, string $date, string $description, string $amount, string $key): int
+    {
+        return $this->write($actor, function () use ($actor, $fundId, $accountId, $categoryId, $date, $description, $amount, $key): int {
+            $assignment = $this->db->prepare('SELECT f.account_id FROM user_fund_access access JOIN funds f ON f.id = access.fund_id WHERE access.user_id = ? AND access.fund_id = ? AND access.can_create_expense = 1 AND f.active = 1 FOR UPDATE');
+            $assignment->execute([$actor, $fundId]);
+            $assignedAccount = $assignment->fetchColumn();
+            if ($assignedAccount === false || (int) $assignedAccount !== $accountId) {
+                throw new AccountingError('You do not have permission to record expenses for this fund.');
+            }
+            $category = $this->db->prepare("SELECT category, code FROM accounts WHERE id = ? AND active = 1 AND is_group = 0");
+            $category->execute([$categoryId]);
+            $row = $category->fetch();
+            if (!$row || $row['category'] !== 'expense' || in_array($row['code'], ['5100', '5200', '5300'], true)) {
+                throw new AccountingError('Choose an available expense category.');
+            }
+            return $this->recordMoneyLocked($actor, 'out', $accountId, $categoryId, $date, $description, $amount, $key, $fundId, null, true);
+        }, fundLead: true);
     }
 
     private function recordMoneyLocked(int $actor, string $kind, int $accountId, int $otherId, string $date, string $description, string $amount, string $key, ?int $fund, ?int $toFund, bool $entryOnly = false): int

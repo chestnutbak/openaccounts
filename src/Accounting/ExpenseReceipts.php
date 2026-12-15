@@ -6,6 +6,7 @@ namespace OpenAccounts\Accounting;
 
 use OpenAccounts\Infrastructure\Database;
 use OpenAccounts\Authorization\DataEntryScope;
+use OpenAccounts\Authorization\ScopedFundAccess;
 use PDO;
 use Psr\Http\Message\UploadedFileInterface;
 
@@ -52,6 +53,14 @@ final class ExpenseReceipts
         $active = !$includeRemoved && (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 11 ? ' AND removed_at IS NULL' : '';
         $query = $this->db->prepare('SELECT id, created_at, media_type FROM expense_receipts WHERE journal_id IN ('.implode(',', array_fill(0, count($journals), '?')).')'.$active.' ORDER BY id');
         $query->execute($journals);
+        return $query->fetchAll();
+    }
+
+    /** @return list<array{id: int, created_at: string, media_type: string}> */
+    public function forJournalOnly(int $journal): array
+    {
+        $query = $this->db->prepare('SELECT id, created_at, media_type FROM expense_receipts WHERE journal_id = ? AND removed_at IS NULL ORDER BY id');
+        $query->execute([$journal]);
         return $query->fetchAll();
     }
 
@@ -124,6 +133,11 @@ final class ExpenseReceipts
                 $owner = $this->db->prepare('SELECT j.id FROM journals j WHERE j.id = ? AND j.created_by = ? AND '.DataEntryScope::JOURNAL.' FOR UPDATE');
                 $owner->execute([$journal, $actor]);
                 if (!$owner->fetchColumn()) {
+                    throw new AccountingError('You do not have permission to add receipts.');
+                }
+            } elseif ($role === 'fund_lead') {
+                if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 21
+                    || !(new ScopedFundAccess($this->db))->canCreateExpenseOnJournal($actor, $journal)) {
                     throw new AccountingError('You do not have permission to add receipts.');
                 }
             } elseif (!in_array($role, ['admin', 'accountant'], true)) {

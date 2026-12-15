@@ -1471,7 +1471,7 @@ final class LedgerTest extends TestCase
         $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/money');
         self::assertSame(503, $app->handle($request, new Response())->getStatusCode());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(20, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertSame('posted', $this->ledger->journal($journal)['status']);
         self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
     }
@@ -1870,7 +1870,7 @@ final class LedgerTest extends TestCase
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
         self::assertSame('simple', $this->ledger->company()['experience_mode']);
         self::assertSame(1, (int) $this->ledger->company()['foreign_currency_enabled']);
-        self::assertSame(20, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
     }
 
     public function testUnbalancedJournalFailsWithoutPartialPosting(): void
@@ -2149,7 +2149,7 @@ final class LedgerTest extends TestCase
         }
         $this->db->exec('DROP TABLE invoices');
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(20, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertSame('posted', $this->ledger->journal($journal)['status']);
         self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
     }

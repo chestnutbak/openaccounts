@@ -18,6 +18,6 @@ final class RoleSchema
     public static function permitUnexpectedRoles(PDO $db): void
     {
         $drop = str_contains((string) $db->query('SELECT VERSION()')->fetchColumn(), 'MariaDB') ? 'DROP CONSTRAINT' : 'DROP CHECK';
-        $db->exec("ALTER TABLE users $drop users_role_allowed, ADD CONSTRAINT users_role_test CHECK (role IN ('admin', 'accountant', 'reader', 'data_entry', 'fund_lead', 'unexpected'))");
+        $db->exec("ALTER TABLE users $drop users_role_allowed, ADD CONSTRAINT users_role_test CHECK (role IN ('admin', 'accountant', 'reader', 'data_entry', 'fund_lead', 'board_viewer', 'unexpected'))");
     }
 }

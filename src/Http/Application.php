@@ -13,6 +13,7 @@ use OpenAccounts\Accounting\ExpenseReceipts;
 use OpenAccounts\Accounting\Ledger;
 use OpenAccounts\Accounting\Reports;
 use OpenAccounts\Accounting\SpreadsheetImport;
+use OpenAccounts\Authorization\ScopedFundAccess;
 use OpenAccounts\Infrastructure\Config;
 use OpenAccounts\Infrastructure\DataEntryPreferences;
 use OpenAccounts\Infrastructure\DashboardPreferences;
@@ -885,11 +886,192 @@ final class Application
                 throw new \RuntimeException('Stored receipt has an unsupported media type.');
             }
             $response->getBody()->write($receipt['image_data']);
+            $extension = match ($receipt['media_type']) {
+                'image/png' => '.png',
+                'application/pdf' => '.pdf',
+                default => '.jpg',
+            };
             return $response->withHeader('Content-Type', $receipt['media_type'])
                 ->withHeader('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'self'")
-                ->withHeader('Content-Disposition', 'inline; filename="receipt-'.$match[1].match ($receipt['media_type']) { 'image/png' => '.png', 'application/pdf' => '.pdf', default => '.jpg' }.'"');
+                ->withHeader('Content-Disposition', 'inline; filename="receipt-'.$match[1].$extension.'"');
         }
         return $this->view($response, 'data_entry_error', ['error' => $this->translate('permission_denied')], 403);
+    }
+
+    /** @param array<string, mixed> $input */
+    private function scopedFundRoute(Request $request, Response $response, string $path, array $input): ?Response
+    {
+        $user = $this->user ?? throw new \LogicException('Authentication is required.');
+        $actor = $user['id'];
+        $method = $request->getMethod();
+        $scope = new ScopedFundAccess($this->db);
+
+        if ($path === '/profile') {
+            return null;
+        }
+        if ($path === '/' || $path === '/reports') {
+            return $this->redirect($response, '/my-funds');
+        }
+        if (preg_match('#^/receipts/([1-9]\d*)$#D', $path, $match) && $method === 'GET') {
+            if ($scope->fundForReceipt($actor, (int) $match[1]) === null) {
+                return $this->view($response, 'error', ['error' => $this->translate('permission_denied')], 403);
+            }
+            $receipt = (new ExpenseReceipts($this->db))->image((int) $match[1]);
+            if (!in_array($receipt['media_type'], ['image/jpeg', 'image/png', 'application/pdf'], true)) {
+                throw new \RuntimeException('Stored receipt has an unsupported media type.');
+            }
+            $response->getBody()->write($receipt['image_data']);
+            $extension = match ($receipt['media_type']) {
+                'image/png' => '.png',
+                'application/pdf' => '.pdf',
+                default => '.jpg',
+            };
+            return $response->withHeader('Content-Type', $receipt['media_type'])
+                ->withHeader('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'self'")
+                ->withHeader('Content-Disposition', 'inline; filename="receipt-'.$match[1].$extension.'"');
+        }
+        if (preg_match('#^/transactions/(journal|fund_transfer)/([1-9]\d*)$#D', $path, $match)) {
+            $type = $match[1];
+            $id = (int) $match[2];
+            $allowed = $type === 'journal' ? $scope->fundForJournal($actor, $id) !== null : $scope->canViewFundTransfer($actor, $id);
+            if (!$allowed) {
+                return $this->view($response, 'error', ['error' => $this->translate('permission_denied')], 403);
+            }
+            if ($method === 'POST' && ($user['role'] !== 'fund_lead'
+                || $type !== 'journal'
+                || $this->text($input, 'action') !== 'add_receipt'
+                || !$scope->canCreateExpenseOnJournal($actor, $id))) {
+                return $this->view($response, 'error', ['error' => $this->translate('permission_denied')], 403);
+            }
+            return null;
+        }
+        if ($path !== '/my-funds' || !in_array($method, ['GET', 'POST'], true)) {
+            return $this->view($response, 'error', ['error' => $this->translate('permission_denied')], 403);
+        }
+        if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 21) {
+            return $this->view($response, 'error', ['error' => $this->translate('role_unavailable')], 403);
+        }
+        if ($method === 'POST') {
+            if ($user['role'] !== 'fund_lead' || $this->text($input, 'action') !== 'record_expense'
+                || array_diff(array_keys($input), ['csrf', 'action', 'fund', 'account', 'category', 'date', 'description', 'amount', 'request_key', 'period', 'start', 'end']) !== []) {
+                return $this->view($response, 'error', ['error' => $this->translate('permission_denied')], 403);
+            }
+            $journal = $this->ledger->recordFundLeadExpense(
+                $actor,
+                $this->id($input, 'fund'),
+                $this->id($input, 'account'),
+                $this->id($input, 'category'),
+                $this->text($input, 'date'),
+                $this->text($input, 'description'),
+                $this->locale->parse($this->text($input, 'amount')),
+                $this->text($input, 'request_key'),
+            );
+            $return = ['period' => $this->text($input, 'period')];
+            if ($return['period'] === 'custom') {
+                $return['start'] = $this->text($input, 'start');
+                $return['end'] = $this->text($input, 'end');
+            }
+            $return['fund'] = (string) $this->id($input, 'fund');
+            return $this->redirect($response, '/my-funds?'.http_build_query($return, '', '&', PHP_QUERY_RFC3986));
+        }
+
+        $query = $request->getQueryParams();
+        $range = $this->dashboardPeriod($query);
+        $assignments = $scope->assignments($actor);
+        $funds = $scope->funds($actor, $range['end']);
+        foreach ($funds as &$fundItem) {
+            $fundItem['can_create_expense'] = $assignments[$fundItem['id']] ?? false;
+        }
+        unset($fundItem);
+        $selectedId = $this->text($query, 'fund') === '' ? null : $this->id($query, 'fund');
+        if ($selectedId === null && $funds !== []) {
+            $selectedId = (int) $funds[0]['id'];
+        }
+        $selected = null;
+        foreach ($funds as $fundItem) {
+            if ((int) $fundItem['id'] === $selectedId) {
+                $selected = $fundItem;
+                break;
+            }
+        }
+        if ($selectedId !== null && $selected === null) {
+            throw new AccountingError('Choose an assigned fund.');
+        }
+        $statement = ['rows' => [], 'income' => '0', 'expenses' => '0'];
+        $activities = [];
+        $opening = '0';
+        $periodRows = [];
+        $openingRows = [];
+        if ($range['start'] !== '1000-01-01') {
+            $openingRows = array_column(
+                $this->reports->fundBalances((new \DateTimeImmutable($range['start']))->modify('-1 day')->format('Y-m-d')),
+                'balance',
+                'id',
+            );
+        }
+        if ($selected !== null) {
+            $statement = $this->reports->categoryStatement($range['start'], $range['end'], $selectedId);
+            $opening = (string) ($openingRows[$selectedId] ?? '0');
+            $activities = $scope->activity($actor, $selectedId, $range['start'], $range['end']);
+            $receiptQuery = $this->db->prepare('SELECT COUNT(*) FROM expense_receipts WHERE journal_id = ? AND removed_at IS NULL');
+            foreach ($activities as &$activity) {
+                if ($activity['activity_type'] === 'journal') {
+                    $receiptQuery->execute([(int) $activity['id']]);
+                    $activity['has_receipt'] = (int) $receiptQuery->fetchColumn() > 0;
+                }
+            }
+            unset($activity);
+        }
+        foreach ($funds as $fundItem) {
+            $activity = $this->reports->categoryStatement($range['start'], $range['end'], (int) $fundItem['id']);
+            $fundItem['income'] = $activity['income'];
+            $fundItem['expenses'] = $activity['expenses'];
+            $periodRows[] = $fundItem;
+        }
+        $rows = [['Fund', 'Account', 'Opening', 'Income', 'Expenses', 'Transfers and adjustments', 'Net change', 'Ending', 'Cash share']];
+        $periodRowsTotal = ['opening' => '0', 'income' => '0', 'expenses' => '0', 'adjustments' => '0', 'net' => '0', 'ending' => '0'];
+        foreach ($periodRows as $fundItem) {
+            $fundOpening = (string) ($openingRows[$fundItem['id']] ?? '0');
+            $net = BigDecimal::of($fundItem['balance'])->minus($fundOpening);
+            $adjustments = $net->minus($fundItem['income'])->plus($fundItem['expenses']);
+            $rows[] = [$fundItem['name'], $fundItem['account'] ?? '', $fundOpening, $fundItem['income'], $fundItem['expenses'], (string) $adjustments, (string) $net, $fundItem['balance'], ''];
+            foreach (['opening' => $fundOpening, 'income' => $fundItem['income'], 'expenses' => $fundItem['expenses'], 'adjustments' => (string) $adjustments, 'net' => (string) $net, 'ending' => $fundItem['balance']] as $key => $value) {
+                $periodRowsTotal[$key] = (string) BigDecimal::of($periodRowsTotal[$key])->plus($value);
+            }
+        }
+        $rows[] = ['Total', '', $periodRowsTotal['opening'], $periodRowsTotal['income'], $periodRowsTotal['expenses'], $periodRowsTotal['adjustments'], $periodRowsTotal['net'], $periodRowsTotal['ending'], ''];
+        $export = $this->text($query, 'export');
+        if ($export === 'csv') {
+            $metadata = [['Report', 'Assigned fund summary'], ['Period start', $range['start']], ['Period end', $range['end']], ['Currency', $this->company['base_currency']]];
+            $response->getBody()->write(Reports::csv(array_merge($metadata, [[]], $rows)));
+            return $response->withHeader('Content-Type', 'text/csv; charset=utf-8')->withHeader('Content-Disposition', 'attachment; filename="assigned-fund-summary.csv"');
+        }
+        if ($export === 'pdf') {
+            $html = $this->twig->render('report_view.twig', [
+                'pdf' => true, 'report_view' => 'fund-summary', 'start' => $range['start'], 'end' => $range['end'],
+                'period' => $range['period'], 'rows' => $rows, 'fund_activity' => ['funds' => $periodRows, 'totals' => $periodRowsTotal],
+                'fund_report' => ['funds' => $funds], 'selected_fund' => $selectedId, 'accounts' => [], 'money_accounts' => [],
+                'selected_account' => null, 'statement' => $statement, 'company' => $this->company,
+                'language' => $this->language, 'direction' => (new Locale($this->language))->direction(),
+            ]);
+            $response->getBody()->write(ReportPdf::render($html, $this->config->string('storage')));
+            return $response->withHeader('Content-Type', 'application/pdf')
+                ->withHeader('Content-Disposition', 'attachment; filename="assigned-fund-summary.pdf"')
+                ->withHeader('Cache-Control', 'private, no-store');
+        }
+        if ($export !== '') {
+            throw new AccountingError('Choose CSV or PDF export.');
+        }
+
+        $expenseCategories = [];
+        if ($selected !== null && $user['role'] === 'fund_lead' && $selected['can_create_expense']) {
+            $expenseCategories = array_values(array_filter((new DataEntry($this->db))->options()['categories'], static fn (array $category): bool => $category['category'] === 'expense'));
+        }
+        return $this->view($response, 'scoped_funds', [
+            'funds' => $funds, 'selected_fund' => $selected, 'selected_fund_id' => $selectedId,
+            'statement' => $statement, 'activities' => $activities, 'opening' => $opening,
+            'expense_categories' => $expenseCategories,
+        ] + $range);
     }
 
     public function handle(Request $request, Response $response): Response
@@ -1012,7 +1194,13 @@ final class Application
             $this->notifyOnRedirect = $post;
             return $this->dataEntryRoute($request, $response, $path, $input);
         }
-        if (!in_array($this->user['role'], ['admin', 'accountant', 'reader'], true)) {
+        if (in_array($this->user['role'], ['fund_lead', 'board_viewer'], true)) {
+            $scopedResponse = $this->scopedFundRoute($request, $response, $path, $input);
+            if ($scopedResponse !== null) {
+                return $scopedResponse;
+            }
+        }
+        if (!in_array($this->user['role'], ['admin', 'accountant', 'reader', 'fund_lead', 'board_viewer'], true)) {
             return $this->view($response, 'error', ['error' => $this->translate('role_unavailable')], 403);
         }
         if (!$post && preg_match('#^/receipts/([1-9]\d*)$#D', $path, $receiptMatch)) {
@@ -1024,9 +1212,14 @@ final class Application
                 throw new \RuntimeException('Stored receipt has an unsupported media type.');
             }
             $response->getBody()->write($receipt['image_data']);
+            $extension = match ($receipt['media_type']) {
+                'image/png' => '.png',
+                'application/pdf' => '.pdf',
+                default => '.jpg',
+            };
             return $response->withHeader('Content-Type', $receipt['media_type'])
                 ->withHeader('Content-Security-Policy', "sandbox; default-src 'none'; frame-ancestors 'self'")
-                ->withHeader('Content-Disposition', 'inline; filename="receipt-'.$receiptMatch[1].match ($receipt['media_type']) { 'image/png' => '.png', 'application/pdf' => '.pdf', default => '.jpg' }.'"');
+                ->withHeader('Content-Disposition', 'inline; filename="receipt-'.$receiptMatch[1].$extension.'"');
         }
         $this->notifyOnRedirect = $post;
         if ($post && $this->user['role'] === 'reader' && !in_array($path, ['/home/dismiss', '/profile', '/home/dashboard'], true)) {
@@ -1728,6 +1921,11 @@ final class Application
             $details = $this->transactionDetails($type, $id, $schema);
             $receipts = new ExpenseReceipts($this->db);
             $receiptAvailable = $type === 'journal' && $schema >= 9 && $receipts->isAttachable($id);
+            $scoped = in_array($this->user['role'], ['fund_lead', 'board_viewer'], true);
+            $canAddReceipt = $receiptAvailable && (
+                in_array($this->user['role'], ['admin', 'accountant'], true)
+                || ($this->user['role'] === 'fund_lead' && (new ScopedFundAccess($this->db))->canCreateExpenseOnJournal($actor, $id))
+            );
             if ($post) {
                 if ($type !== 'journal') {
                     throw new AccountingError('This action is not available for a fund transfer.');
@@ -1754,7 +1952,8 @@ final class Application
             }
             return $this->view($response, $request->getHeaderLine('X-OpenAccounts-Fetch') === '1' ? 'transaction_detail' : 'transaction_page', [
                 'transaction' => $details, 'transaction_type' => $type, 'transaction_id' => $id,
-                'receipt_available' => $receiptAvailable, 'receipts' => $receiptAvailable ? $receipts->forJournal($id) : [],
+                'receipt_available' => $receiptAvailable, 'can_add_receipt' => $canAddReceipt,
+                'receipts' => $receiptAvailable ? ($scoped ? $receipts->forJournalOnly($id) : $receipts->forJournal($id)) : [],
                 'receipt_removal_available' => $schema >= 11,
             ]);
         }
@@ -1934,10 +2133,15 @@ final class Application
                 if ($action === 'change_role') {
                     $this->ledger->changeUserRole($actor, $this->id($input, 'id'), $this->text($input, 'role'));
                 } elseif ($action === 'stage_funds') {
-                    if (array_diff(array_keys($input), ['csrf', 'action', 'id', 'funds', 'complete']) !== [] || $this->text($input, 'complete') !== '1') {
+                    if (array_diff(array_keys($input), ['csrf', 'action', 'id', 'funds', 'expense_funds', 'complete']) !== [] || $this->text($input, 'complete') !== '1') {
                         throw new AccountingError('Invalid fund assignments.');
                     }
-                    (new FundAssignments($this->db))->replace($actor, $this->id($input, 'id'), FundAssignments::parse($input['funds'] ?? []));
+                    (new FundAssignments($this->db))->replace(
+                        $actor,
+                        $this->id($input, 'id'),
+                        FundAssignments::parse($input['funds'] ?? []),
+                        FundAssignments::parse($input['expense_funds'] ?? []),
+                    );
                 } elseif ($action === '' || $action === 'add') {
                     $this->ledger->addUser($actor, $this->text($input, 'name'), $this->text($input, 'email'), $this->text($input, 'password'), $this->text($input, 'role'));
                 } else {
@@ -1947,19 +2151,25 @@ final class Application
             }
             $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
             $fundAssignments = [];
+            $fundExpenseAssignments = [];
             $assignmentFunds = [];
             if ($version >= 16) {
-                $assignmentFunds = $this->db->query('SELECT f.id, f.name, a.name AS account FROM funds f JOIN accounts a ON a.id = f.account_id WHERE f.is_default = 0 ORDER BY a.name, f.name, f.id')->fetchAll();
-                foreach ($this->db->query('SELECT user_id, fund_id FROM user_fund_access')->fetchAll() as $assignment) {
+                $assignmentFunds = $this->db->query('SELECT f.id, f.name, a.name AS account FROM funds f JOIN accounts a ON a.id = f.account_id WHERE f.is_default = 0 AND f.active = 1 ORDER BY a.name, f.name, f.id')->fetchAll();
+                foreach ($this->db->query('SELECT user_id, fund_id, can_create_expense FROM user_fund_access')->fetchAll() as $assignment) {
                     $fundAssignments[(int) $assignment['user_id']][] = (int) $assignment['fund_id'];
+                    if ((bool) $assignment['can_create_expense']) {
+                        $fundExpenseAssignments[(int) $assignment['user_id']][] = (int) $assignment['fund_id'];
+                    }
                 }
             }
             return $this->view($response, 'users', [
                 'users' => $this->db->query('SELECT id, name, email, role FROM users ORDER BY id')->fetchAll(),
                 'data_entry_available' => $version >= 17,
+                'scoped_roles_available' => $version >= 21,
                 'fund_assignments_available' => $version >= 16,
                 'assignment_funds' => $assignmentFunds,
                 'fund_assignments' => $fundAssignments,
+                'fund_expense_assignments' => $fundExpenseAssignments,
             ]);
         }
         if ($path === '/audit') {

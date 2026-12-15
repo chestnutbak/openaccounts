@@ -1,0 +1,72 @@
+{% extends 'base.twig' %}
+{% import 'icons.twig' as icons %}
+{% block content %}
+<div class="section-heading">
+    <div class="page-heading"><h1>{{ t('my_funds') }}</h1><p class="context-subtitle">{{ t('scoped_funds_intro') }}</p></div>
+    <div class="dashboard-controls">
+        <form method="get" action="{{ url('/my-funds')|split('?')|first }}" class="filter-toolbar" data-auto-submit>
+            {% if '?' in url('/my-funds') %}<input type="hidden" name="route" value="/my-funds">{% endif %}
+            <label>{{ t('period') }}<select name="period">{% for value, label in {'month':'this_month', 'quarter':'this_quarter', 'year':'year_to_date', 'custom':'custom_date_range'} %}<option value="{{ value }}" {{ period == value ? 'selected' : '' }}>{{ t(label) }}</option>{% endfor %}</select></label>
+            {% if period == 'custom' %}<label>{{ t('start') }}{{ date_input('start', start) }}</label><label>{{ t('end') }}{{ date_input('end', end) }}</label>{% endif %}
+            {% if funds %}<label>{{ t('fund') }}<select name="fund">{% for fund in funds %}<option value="{{ fund.id }}" {{ selected_fund_id == fund.id ? 'selected' : '' }}>{{ fund.name }}</option>{% endfor %}</select></label>{% endif %}
+            <noscript><button class="button-secondary">{{ t('show') }}</button></noscript>
+        </form>
+        {% if funds %}<div class="report-export-links">
+            <a class="button-secondary" href="{{ url('/my-funds?' ~ {'period': period, 'start': period == 'custom' ? start : null, 'end': period == 'custom' ? end : null, 'fund': selected_fund_id, 'export': 'csv'}|filter(v => v is not null)|url_encode) }}">{{ t('report_export_csv') }}</a>
+            <a class="button-secondary" href="{{ url('/my-funds?' ~ {'period': period, 'start': period == 'custom' ? start : null, 'end': period == 'custom' ? end : null, 'fund': selected_fund_id, 'export': 'pdf'}|filter(v => v is not null)|url_encode) }}">{{ t('report_export_pdf') }}</a>
+        </div>{% endif %}
+    </div>
+</div>
+<p class="context-subtitle">{{ start|display_date }} &ndash; {{ end|display_date }}</p>
+{% if funds %}
+<section class="section-card">
+    <div class="section-card-header"><div><h2>{{ t('scoped_fund_balances') }}</h2><p>{{ t('scoped_fund_balances_help') }}</p></div></div>
+    <div class="scroll"><table><thead><tr><th>{{ t('fund') }}</th><th>{{ t('account') }}</th><th class="numeric">{{ t('money_balance') }}</th></tr></thead><tbody>
+    {% for fund in funds %}<tr><td><a href="{{ url('/my-funds?period=' ~ period ~ '&fund=' ~ fund.id ~ (period == 'custom' ? '&start=' ~ start ~ '&end=' ~ end : '')) }}">{{ fund.name }}</a></td><td>{{ fund.account }}</td><td class="numeric {{ fund.balance < 0 ? 'amount-negative' : '' }}">{{ fund.balance|money(company.base_currency) }}</td></tr>{% endfor %}
+    </tbody></table></div>
+</section>
+{% if selected_fund %}
+<section class="section-card">
+    <div class="section-card-header"><div><h2>{{ selected_fund.name }}</h2><p>{{ t('scoped_fund_period_help') }}</p></div></div>
+    <dl class="kpi-grid">
+        <div class="kpi-card"><dt>{{ t('opening') }}</dt><dd>{{ opening|money(company.base_currency) }}</dd></div>
+        <div class="kpi-card"><dt>{{ t('income') }}</dt><dd class="amount-positive">{{ statement.income|money(company.base_currency) }}</dd></div>
+        <div class="kpi-card"><dt>{{ t('expenses') }}</dt><dd class="amount-negative">{{ statement.expenses|money(company.base_currency) }}</dd></div>
+        <div class="kpi-card"><dt>{{ t('money_balance') }}</dt><dd class="{{ selected_fund.balance < 0 ? 'amount-negative' : '' }}">{{ selected_fund.balance|money(company.base_currency) }}</dd></div>
+    </dl>
+</section>
+<section class="section-card">
+    <div class="section-card-header"><div><h2>{{ t('report_income_expense') }}</h2><p>{{ t('scoped_fund_report_help') }}</p></div></div>
+    <div class="scroll"><table><thead><tr><th>{{ t('category') }}</th><th>{{ t('scoped_kind') }}</th><th class="numeric">{{ t('amount') }}</th></tr></thead><tbody>
+    {% for row in statement.rows %}<tr><td>{{ row.name }}</td><td>{{ t(row.category) }}</td><td class="numeric">{{ row.amount|money(company.base_currency) }}</td></tr>
+    {% else %}<tr><td colspan="3">{{ t('scoped_no_activity') }}</td></tr>{% endfor %}
+    </tbody></table></div>
+</section>
+<section class="section-card">
+    <div class="section-card-header"><div><h2>{{ t('all_activity') }}</h2><p>{{ t('scoped_fund_activity_help') }}</p></div></div>
+    <div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('category') }}</th><th class="numeric">{{ t('amount') }}</th></tr></thead><tbody>
+    {% for item in activities %}<tr><td>{{ item.entry_date|display_date }}</td><td><a data-transaction-url="{{ url('/transactions/' ~ item.activity_type ~ '/' ~ item.id) }}" href="{{ url('/transactions/' ~ item.activity_type ~ '/' ~ item.id) }}">{{ item.description }}</a>{% if item.has_receipt %} {{ icons.icon('paperclip') }}{% endif %}</td><td>{{ item.category|default('Transfer') }}</td><td class="numeric {{ item.amount > 0 ? 'amount-positive' : 'amount-negative' }}">{{ item.amount|money(company.base_currency) }}</td></tr>
+    {% else %}<tr><td colspan="4">{{ t('scoped_no_activity') }}</td></tr>{% endfor %}
+    </tbody></table></div>
+</section>
+{% if user.role == 'fund_lead' and selected_fund.can_create_expense %}
+<section class="section-card">
+    <div class="section-card-header"><div><h2>{{ t('scoped_record_expense') }}</h2><p>{{ t('scoped_record_expense_help') }}</p></div></div>
+    <form method="post" action="{{ url('/my-funds') }}" class="form-grid">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="record_expense">
+        <input type="hidden" name="fund" value="{{ selected_fund.id }}"><input type="hidden" name="account" value="{{ selected_fund.account_id }}">
+        <input type="hidden" name="request_key" value="{{ request_key }}"><input type="hidden" name="period" value="{{ period }}">
+        {% if period == 'custom' %}<input type="hidden" name="start" value="{{ start }}"><input type="hidden" name="end" value="{{ end }}">{% endif %}
+        <label>{{ t('date') }}{{ date_input('date', today) }}</label>
+        <label>{{ t('amount') }}<span class="currency-input"><span>{{ company.base_currency }}</span><input name="amount" inputmode="decimal" required></span></label>
+        <label>{{ t('category') }}<select name="category" required><option value="">{{ t('choose_category') }}</option>{% for category in expense_categories %}<option value="{{ category.id }}">{{ category.name }}</option>{% endfor %}</select></label>
+        <label>{{ t('description') }}<input name="description" maxlength="255" required></label>
+        <button class="button-primary">{{ t('save') }}</button>
+    </form>
+</section>
+{% endif %}
+{% endif %}
+{% else %}
+<section class="section-card"><p>{{ t('scoped_no_assigned_funds') }}</p></section>
+{% endif %}
+{% endblock %}

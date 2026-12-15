@@ -154,19 +154,25 @@ final class HomeDashboardHttpTest extends TestCase
         self::assertStringContainsString('Next 30 days within the selected period', $html);
     }
 
-    public function testInactiveRolesCannotAccessFinancialEndpoints(): void
+    public function testScopedRolesAreConfinedToTheirOwnFundsPage(): void
     {
         RoleSchema::permitUnexpectedRoles($this->db);
-        foreach (['fund_lead', 'unexpected'] as $role) {
+        foreach (['fund_lead', 'board_viewer'] as $role) {
             $statement = $this->db->prepare('UPDATE users SET role = ? WHERE id = 1');
             $statement->execute([$role]);
-            foreach (['/', '/activity', '/reports', '/receipts/1'] as $path) {
+            self::assertSame(303, $this->request('GET', '/')->getStatusCode(), $role);
+            self::assertSame(200, $this->request('GET', '/my-funds')->getStatusCode(), $role);
+            self::assertSame(403, $this->request('GET', '/activity')->getStatusCode(), $role);
+            self::assertSame(303, $this->request('GET', '/reports')->getStatusCode(), $role);
+            foreach (['/accounts', '/users', '/receipts/1'] as $path) {
                 self::assertSame(403, $this->request('GET', $path)->getStatusCode(), $role.' '.$path);
             }
             self::assertSame(403, $this->request('POST', '/home/dashboard', [
                 'csrf' => $_SESSION['csrf'], 'action' => 'reset',
             ])->getStatusCode(), $role);
         }
+        $this->db->exec("UPDATE users SET role = 'unexpected' WHERE id = 1");
+        self::assertSame(403, $this->request('GET', '/')->getStatusCode());
     }
 
     public function testSpotlightFlowsAndUpcomingItemsUseTheSelectedScope(): void

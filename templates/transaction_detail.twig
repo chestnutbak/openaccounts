@@ -7,7 +7,7 @@
 <div><dt>{{ t('fund') }}</dt><dd>{{ transaction.fund ?: '—' }}</dd></div>
 <div><dt>{{ t('category') }}</dt><dd>{{ transaction.category == 'Transfer' ? t('transfer') : (transaction.category ?: '—') }}</dd></div>
 </dl>
-{% if transaction_type == 'journal' and company.experience_mode|default('simple') == 'full' %}<p><a href="{{ url('/journals/' ~ transaction_id) }}">{{ t('transaction_journal_reference') }} #{{ transaction_id }}</a></p>{% endif %}
+{% if transaction_type == 'journal' and company.experience_mode|default('simple') == 'full' and user.role in ['admin', 'accountant', 'reader'] %}<p><a href="{{ url('/journals/' ~ transaction_id) }}">{{ t('transaction_journal_reference') }} #{{ transaction_id }}</a></p>{% endif %}
 {% if receipt_available %}
 <section><h3>{{ t('expense_receipts') }}</h3>
 {% for receipt in receipts %}
@@ -15,10 +15,10 @@
 {% if receipt.media_type == 'application/pdf' %}<iframe class="receipt-preview" src="{{ url('/receipts/' ~ receipt.id) }}" title="{{ t('expense_view_receipt') }} {{ loop.index }}"></iframe>
 {% else %}<img class="receipt-preview" src="{{ url('/receipts/' ~ receipt.id) }}" alt="{{ t('expense_view_receipt') }} {{ loop.index }}">{% endif %}
 <p><a href="{{ url('/receipts/' ~ receipt.id) }}" target="_blank" rel="noopener">{{ t('expense_open_receipt') }}</a></p></details>
-{% if user.role != 'reader' and receipt_removal_available %}<form method="post" action="{{ url('/transactions/journal/' ~ transaction_id) }}" data-transaction-action><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove_receipt"><input type="hidden" name="receipt_id" value="{{ receipt.id }}"><button class="button-secondary">{{ t('expense_remove_receipt') }}</button></form>{% endif %}
+{% if user.role in ['admin', 'accountant'] and receipt_removal_available %}<form method="post" action="{{ url('/transactions/journal/' ~ transaction_id) }}" data-transaction-action><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="remove_receipt"><input type="hidden" name="receipt_id" value="{{ receipt.id }}"><button class="button-secondary">{{ t('expense_remove_receipt') }}</button></form>{% endif %}
 </div>
 {% else %}<p>{{ t('expense_no_receipts') }}</p>{% endfor %}
-{% if user.role != 'reader' %}<form method="post" enctype="multipart/form-data" action="{{ url('/transactions/journal/' ~ transaction_id) }}" data-transaction-action data-receipt-upload data-uploading="{{ t('receipt_uploading') }}">
+{% if can_add_receipt|default(false) %}<form method="post" enctype="multipart/form-data" action="{{ url('/transactions/journal/' ~ transaction_id) }}" data-transaction-action data-receipt-upload data-uploading="{{ t('receipt_uploading') }}">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add_receipt"><input type="hidden" name="request_key" value="{{ request_key }}">
 {% include 'file_upload.twig' with {required: true} %}
 <span data-upload-status role="status"></span>
@@ -27,7 +27,7 @@
 {% endif %}
 <div class="modal-footer">
 <div class="modal-footer-start">
-{% if user.role != 'reader' %}
+{% if user.role in ['admin', 'accountant'] %}
 {% if corrections_enabled %}<a class="button-secondary" data-transaction-correction href="{{ url('/corrections/new/' ~ transaction_type ~ '/' ~ transaction_id) }}">{{ t('correction_request') }}</a>{% endif %}
 {% if transaction.can_undo %}<details class="undo-action"><summary class="button-danger-outline">{{ t('undo_transaction') }}</summary>
 <div class="undo-confirmation" data-undo-confirmation>

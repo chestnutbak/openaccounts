@@ -120,8 +120,8 @@ final class VerifiedBackupTest extends TestCase
     {
         mkdir($this->directory.'/migration', 0700);
         mkdir($this->directory.'/migration/migrations', 0700);
-        file_put_contents($this->directory.'/migration/schema-version', "21\n");
-        file_put_contents($this->directory.'/migration/migrations/021_test.php', <<<'PHP'
+        file_put_contents($this->directory.'/migration/schema-version', "22\n");
+        file_put_contents($this->directory.'/migration/migrations/022_test.php', <<<'PHP'
             <?php
             return static function (PDO $db): void {
                 $db->exec('CREATE TABLE migration_test (id INT PRIMARY KEY) ENGINE=InnoDB');
@@ -129,10 +129,10 @@ final class VerifiedBackupTest extends TestCase
             PHP);
         try {
             $this->archive = VerifiedBackup::create($this->source, $this->restore, $this->directory.'/app', $this->directory.'/storage', $this->directory.'/migration');
-            self::assertSame(20, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(21, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
             self::assertSame(0, (int) $this->restore->query('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchColumn());
         } finally {
-            unlink($this->directory.'/migration/migrations/021_test.php');
+            unlink($this->directory.'/migration/migrations/022_test.php');
             unlink($this->directory.'/migration/schema-version');
             rmdir($this->directory.'/migration/migrations');
             rmdir($this->directory.'/migration');
@@ -172,8 +172,8 @@ final class VerifiedBackupTest extends TestCase
     {
         mkdir($this->directory.'/migration', 0700);
         mkdir($this->directory.'/migration/migrations', 0700);
-        file_put_contents($this->directory.'/migration/schema-version', "21\n");
-        file_put_contents($this->directory.'/migration/migrations/021_test.php', <<<'PHP'
+        file_put_contents($this->directory.'/migration/schema-version', "22\n");
+        file_put_contents($this->directory.'/migration/migrations/022_test.php', <<<'PHP'
             <?php
             return static function (PDO $db): void {
                 $db->exec('CREATE TABLE migration_test (id INT PRIMARY KEY) ENGINE=InnoDB');
@@ -185,7 +185,7 @@ final class VerifiedBackupTest extends TestCase
             self::fail('Failed migration rehearsal was accepted.');
         } catch (\RuntimeException $e) {
             self::assertSame('Fixture migration failed.', $e->getMessage());
-            self::assertSame(20, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+            self::assertSame(21, (int) $this->source->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
             self::assertSame('Backup fixture', $this->source->query('SELECT name FROM company')->fetchColumn());
             self::assertSame(1, (int) $this->restore->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'migration_test'")->fetchColumn());
         } finally {
@@ -200,7 +200,7 @@ final class VerifiedBackupTest extends TestCase
             foreach (glob($this->directory.'/storage/backups/*.zip') ?: [] as $backup) {
                 unlink($backup);
             }
-            unlink($this->directory.'/migration/migrations/021_test.php');
+            unlink($this->directory.'/migration/migrations/022_test.php');
             unlink($this->directory.'/migration/schema-version');
             rmdir($this->directory.'/migration/migrations');
             rmdir($this->directory.'/migration');

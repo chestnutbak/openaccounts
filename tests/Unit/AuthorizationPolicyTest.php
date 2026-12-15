@@ -49,6 +49,9 @@ final class AuthorizationPolicyTest extends TestCase
         self::assertFalse($policy->allows('fund_lead', 'create_expense', 1, [1 => 1]));
         self::assertFalse($policy->allows('fund_viewer', 'view_fund', 1, [1 => true]));
         self::assertFalse($policy->allows('fund_contributor', 'create_expense', 1, [1 => true]));
+        self::assertTrue($policy->allows('board_viewer', 'view_fund', 1, [1 => false]));
+        self::assertFalse($policy->allows('board_viewer', 'create_expense', 1, [1 => true]));
+        self::assertFalse($policy->allows('board_viewer', 'view_fund', 2, [1 => false]));
     }
 
     public function testJournalRequiresCompleteNonemptyFullyAssignedScope(): void
@@ -61,5 +64,7 @@ final class AuthorizationPolicyTest extends TestCase
         self::assertTrue($policy->canViewJournal('fund_lead', [1, 2], [1 => false, 2 => false], true, containsSensitiveGeneralDetails: false));
         self::assertFalse($policy->canViewJournal('fund_lead', [1, 0], [1 => false, 0 => false], true, containsSensitiveGeneralDetails: false));
         self::assertFalse($policy->canViewJournal('fund_viewer', [1], [1 => true], true));
+        self::assertTrue($policy->canViewJournal('board_viewer', [1], [1 => false], true, containsSensitiveGeneralDetails: false));
+        self::assertFalse($policy->canViewJournal('board_viewer', [1], [1 => false], true));
     }
 }

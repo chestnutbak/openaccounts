@@ -87,6 +87,10 @@ final class Installer
                 if (count($roleChecks) !== 1 || (str_contains(strtolower($roleChecks[0]), 'data_entry') !== ((int) $version >= 17))) {
                     throw new \RuntimeException('The data entry role migration is incomplete. Restore the verified backup.');
                 }
+                $hasScopedRoles = str_contains(strtolower($roleChecks[0]), 'fund_lead') && str_contains(strtolower($roleChecks[0]), 'board_viewer');
+                if ($hasScopedRoles !== ((int) $version >= 21)) {
+                    throw new \RuntimeException('The scoped fund role migration is incomplete. Restore the verified backup.');
+                }
             }
             $cashFlow = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'cash_flow_classifications'")->fetchColumn();
             if ($target >= 18 && (((int) $version < 18 && $cashFlow !== 0) || ((int) $version >= 18 && $cashFlow !== 1))) {
@@ -100,7 +104,7 @@ final class Installer
             if ($target >= 20 && (((int) $version < 20 && $equityClassifications !== 0) || ((int) $version >= 20 && $equityClassifications !== 1))) {
                 throw new \RuntimeException('The equity classification migration is incomplete. Restore the verified backup.');
             }
-            if ((int) $version === 1 && $target >= 2 && $target <= 20) {
+            if ((int) $version === 1 && $target >= 2 && $target <= 21) {
                 $tables = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('invoices', 'invoice_lines')")->fetchColumn();
                 $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'sales_enabled'")->fetchColumn();
                 $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
@@ -109,62 +113,62 @@ final class Installer
                     return true;
                 }
             }
-            if ((int) $version === 2 && $target >= 3 && $target <= 20) {
+            if ((int) $version === 2 && $target >= 3 && $target <= 21) {
                 $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
                 $experience = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
                 if ((int) $money === 0 && (int) $experience === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                     return true;
                 }
             }
-            if ((int) $version === 3 && $target >= 4 && $target <= 20) {
+            if ((int) $version === 3 && $target >= 4 && $target <= 21) {
                 $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
                 if ((int) $columns === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                     return true;
                 }
             }
-            if ((int) $version === 4 && $target >= 5 && $target <= 20 && (int) $fundTables === 0 && (int) $moneyType === 0) {
+            if ((int) $version === 4 && $target >= 5 && $target <= 21 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                 return true;
             }
-            if ((int) $version === 5 && $target >= 6 && $target <= 20 && $draftTable === 0) {
+            if ((int) $version === 5 && $target >= 6 && $target <= 21 && $draftTable === 0) {
                 return true;
             }
-            if ((int) $version === 6 && $target >= 7 && $target <= 20 && $fundActive === 0) {
+            if ((int) $version === 6 && $target >= 7 && $target <= 21 && $fundActive === 0) {
                 return true;
             }
-            if ((int) $version === 7 && $target >= 8 && $target <= 20 && $fundOwner === 0 && $allocations === 0) {
+            if ((int) $version === 7 && $target >= 8 && $target <= 21 && $fundOwner === 0 && $allocations === 0) {
                 return true;
             }
-            if ((int) $version === 8 && $target >= 9 && $target <= 20 && $receipts === 0) {
+            if ((int) $version === 8 && $target >= 9 && $target <= 21 && $receipts === 0) {
                 return true;
             }
-            if ((int) $version === 9 && $target >= 10 && $target <= 20 && $corrections === 0) {
+            if ((int) $version === 9 && $target >= 10 && $target <= 21 && $corrections === 0) {
                 return true;
             }
-            if ((int) $version === 10 && $target >= 11 && $target <= 20 && $receiptRemoval === 0) {
+            if ((int) $version === 10 && $target >= 11 && $target <= 21 && $receiptRemoval === 0) {
                 return true;
             }
-            if ((int) $version === 11 && $target >= 12 && $target <= 20 && $userLanguage === 0) {
+            if ((int) $version === 11 && $target >= 12 && $target <= 21 && $userLanguage === 0) {
                 return true;
             }
-            if ((int) $version === 12 && $target >= 13 && $target <= 20 && $correctionSetting === 0) {
+            if ((int) $version === 12 && $target >= 13 && $target <= 21 && $correctionSetting === 0) {
                 return true;
             }
-            if ((int) $version === 13 && $target >= 14 && $target <= 20 && $dateSettings === 0) {
+            if ((int) $version === 13 && $target >= 14 && $target <= 21 && $dateSettings === 0) {
                 return true;
             }
-            if ((int) $version === 14 && $target >= 15 && $target <= 20 && $dashboardPreferences === 0) {
+            if ((int) $version === 14 && $target >= 15 && $target <= 21 && $dashboardPreferences === 0) {
                 return true;
             }
-            if ((int) $version === 15 && $target >= 16 && $target <= 20 && $userFundAccess === 0) {
+            if ((int) $version === 15 && $target >= 16 && $target <= 21 && $userFundAccess === 0) {
                 return true;
             }
-            if ((int) $version === 16 && $target >= 17 && $target <= 20) {
+            if ((int) $version === 16 && $target >= 17 && $target <= 21) {
                 return true;
             }
-            if ((int) $version === 17 && $target >= 18 && $target <= 20) {
+            if ((int) $version === 17 && $target >= 18 && $target <= 21) {
                 return true;
             }
-            if ((int) $version === 18 && $target >= 19 && $target <= 20) {
+            if ((int) $version === 18 && $target >= 19 && $target <= 21) {
                 return true;
             }
             if ((int) $version === 19 && $target === 20) {

@@ -5,15 +5,14 @@ declare(strict_types=1);
 namespace OpenAccounts\Authorization;
 
 /**
- * Inactive policy foundation; it is not wired into HTTP or Ledger. The
- * enabled Data Entry role is enforced separately by its restricted routes,
- * journal scope, and Ledger/receipt mutation checks.
+ * Policies fail closed unless assignments and journal scopes come from the
+ * current database state.
  *
  * Assignments, actor IDs, journal creators, and fund IDs must come from trusted,
  * current database state, not request parameters. Journal scope is complete
  * only after every relevant allocation has been resolved. Sensitive general
- * fund details remain hidden unless their classification is known. A reader
- * has organization-wide access only when trusted user settings say so.
+ * fund details remain hidden unless their classification is known. Legacy
+ * readers retain organization-wide access; scoped roles never do.
  */
 final class Policy
 {
@@ -37,11 +36,14 @@ final class Policy
         if ($role === 'data_entry') {
             return in_array($permission, ['create_income', 'create_expense'], true);
         }
-        if ($role !== 'fund_lead' || $fundId === null || $fundId < 1 || !array_key_exists($fundId, $assignments) || !is_bool($assignments[$fundId])) {
+        if (!in_array($role, ['fund_lead', 'board_viewer'], true) || $fundId === null || $fundId < 1 || !array_key_exists($fundId, $assignments) || !is_bool($assignments[$fundId])) {
             return false;
         }
         if ($permission === 'view_journal' || $permission === 'create_income') {
             return false;
+        }
+        if ($role === 'board_viewer') {
+            return $permission === 'view_fund';
         }
         if ($permission === 'create_expense') {
             return $assignments[$fundId];
@@ -63,7 +65,7 @@ final class Policy
         if ($role === 'data_entry') {
             return $actorId !== null && $actorId > 0 && $actorId === $createdBy;
         }
-        if (!in_array($role, ['fund_lead', 'reader'], true) || !$scopeComplete || ($role === 'fund_lead' && $containsSensitiveGeneralDetails) || !array_is_list($journalFundIds) || $journalFundIds === []) {
+        if (!in_array($role, ['fund_lead', 'board_viewer', 'reader'], true) || !$scopeComplete || (in_array($role, ['fund_lead', 'board_viewer'], true) && $containsSensitiveGeneralDetails) || !array_is_list($journalFundIds) || $journalFundIds === []) {
             return false;
         }
         foreach ($journalFundIds as $fundId) {
