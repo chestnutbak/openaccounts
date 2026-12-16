@@ -31,7 +31,7 @@ final class ExpenseReceipts
         return (bool) $query->fetchColumn();
     }
 
-    /** @return list<array{id: int, created_at: string, media_type: string}> */
+    /** @return list<array{id: int, created_at: string, media_type: string, size_bytes: int}> */
     public function forJournal(int $journal, bool $includeRemoved = false): array
     {
         $journals = [$journal];
@@ -51,15 +51,15 @@ final class ExpenseReceipts
             }
         }
         $active = !$includeRemoved && (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 11 ? ' AND removed_at IS NULL' : '';
-        $query = $this->db->prepare('SELECT id, created_at, media_type FROM expense_receipts WHERE journal_id IN ('.implode(',', array_fill(0, count($journals), '?')).')'.$active.' ORDER BY id');
+        $query = $this->db->prepare('SELECT id, created_at, media_type, OCTET_LENGTH(image_data) AS size_bytes FROM expense_receipts WHERE journal_id IN ('.implode(',', array_fill(0, count($journals), '?')).')'.$active.' ORDER BY id');
         $query->execute($journals);
         return $query->fetchAll();
     }
 
-    /** @return list<array{id: int, created_at: string, media_type: string}> */
+    /** @return list<array{id: int, created_at: string, media_type: string, size_bytes: int}> */
     public function forJournalOnly(int $journal): array
     {
-        $query = $this->db->prepare('SELECT id, created_at, media_type FROM expense_receipts WHERE journal_id = ? AND removed_at IS NULL ORDER BY id');
+        $query = $this->db->prepare('SELECT id, created_at, media_type, OCTET_LENGTH(image_data) AS size_bytes FROM expense_receipts WHERE journal_id = ? AND removed_at IS NULL ORDER BY id');
         $query->execute([$journal]);
         return $query->fetchAll();
     }

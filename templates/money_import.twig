@@ -1,4 +1,5 @@
 {% extends 'base.twig' %}
+{% import 'transaction_type_pill.twig' as transaction_pill %}
 {% block content %}
 <div class="page-heading"><h1>{{ t('import_title') }}</h1><p class="context-subtitle">{{ t('import_intro') }}</p></div>
 {% if stage == 'upload' %}
@@ -54,7 +55,7 @@
 <h2>{{ t('import_transaction_record') }}</h2>
 <div class="scroll"><table><thead><tr><th>{{ t('import_sheet_row') }}</th><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('import_type') }}</th><th class="numeric">{{ t('amount') }}</th><th class="numeric">{{ t('import_field.balance') }}</th><th>{{ t('import_balance_check') }}</th><th>{{ t('import_transfer_details') }}</th><th>{{ t('import_review') }}</th></tr></thead><tbody>
 {% for row in rows %}
-<tr><td>{{ row.sheet }}: {{ row.row }}</td><td>{{ row.date|display_date }}</td><td>{{ row.description }}</td><td>{{ t(row.kind == 'in' ? 'money_in' : (row.kind == 'out' ? 'money_out' : 'transfer')) }}</td><td class="numeric">{{ row.amount|money(company.base_currency) }}</td><td class="numeric">{{ row.balance }}</td><td>{{ t('import_balance_status.' ~ row.balance_status) }}</td>
+<tr><td>{{ row.sheet }}: {{ row.row }}</td><td>{{ row.date|display_date }}</td><td>{{ row.description }}</td><td>{{ transaction_pill.pill(row.kind, t(row.kind == 'in' ? 'money_in' : (row.kind == 'out' ? 'money_out' : 'transfer'))) }}</td><td class="numeric">{{ row.amount|money(company.base_currency) }}</td><td class="numeric">{{ row.balance }}</td><td>{{ t('import_balance_status.' ~ row.balance_status) }}</td>
 <td>{% if row.kind == 'transfer' %}{{ t('import_transfer_above') }}{% endif %}</td><td>{% if loop.index0 in duplicates %}{{ t('import_possible_duplicate') }}{% endif %}</td></tr>
 {% endfor %}
 </tbody></table></div>

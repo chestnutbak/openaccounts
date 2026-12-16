@@ -34,6 +34,8 @@ attached to their original expense and can also be viewed from its replacement.
 Invoices, conversions, FX and complex journals cannot be
 corrected through this workflow. The existing direct reversal action remains
 available separately; this is not a mandatory two-person control over reversals.
+The Edit control in transaction details opens this same review workflow when it
+is enabled; it does not directly modify a posted entry.
 
 All company accounting mutations serialize on the company database row.
 Period locks and posting therefore cannot race. Periods must not overlap.
@@ -44,6 +46,18 @@ The base currency is frozen once **any** journal or invoice exists, a deliberate
 stricter safeguard than freezing only posted entries. Account category,
 currency, and parent relationships are fixed after creation in this release;
 names and active status can be edited. Accounts are not deleted.
+
+Administrators can merge an income or expense category into an active posting
+category of the same type from Administration > Income & expense categories.
+The source is archived permanently. Posted journal lines retain their original
+accounts, while financial reports and the general ledger group their activity
+under the destination, including in locked periods. Existing draft journals and
+unissued invoices are reassigned to the destination; reversals and corrections
+use the destination for new entries. The merge and its source and destination
+are recorded in the audit log. Categories with pending corrections must wait
+until those requests are resolved. Cash-flow and equity classifications must
+match before merging; subsequent classification changes apply to the combined
+activity. System FX and rounding accounts cannot be merged.
 
 ## Money accounts
 
@@ -106,12 +120,19 @@ The Accounts & Funds workspace links administrators to account and fund setup;
 other users can view balances without managing them. Its Transfer dialog offers
 account-to-account and same-account fund transfers. Recent activity includes
 both types of transfer; money out is shown as a negative amount.
-The activity ledger groups entries by month and loads older entries while
-scrolling. Account, fund, and text filters apply to all pages and to the
-selected month's money-in, money-out, and net summary. The summary measures
+The activity ledger defaults to a single month and also supports calendar
+years, fiscal years, all time, and custom date ranges. Fiscal years are labeled
+by their start year and use the organization's configured fiscal start date.
+Additional pages load while scrolling; older months remain available through
+navigation in month mode. Account, fund, receipt-status, and text filters apply
+to the selected period, its CSV export, and its money-in, money-out, and net summary. Receipt status
+includes receipts inherited through approved corrections. Missing receipt
+includes transactions without attachments, including transfers. The summary measures
 cash movement: transfers within the selection cancel out, while transfers
 into or out of a selected account or fund are included. Month selection and
-pagination links remain available without JavaScript.
+pagination links remain available without JavaScript. In Full Accounting mode,
+running balances for a selected account or fund include all prior movements,
+even when search or receipt filters hide some transactions.
 The bulk entry screen records up to 100 income and expense rows as one atomic,
 retry-safe batch when all rows are complete. Add rows before completing the
 batch. Incomplete rows are not saved; a failed batch leaves no
@@ -301,6 +322,8 @@ not localized thousands separators. Text cells that could be interpreted as
 spreadsheet formulas are escaped. Export PDF generates a server-side report for
 the selected period and filters, both from the directory and from individual
 report views. Print / Save PDF separately uses the browser's print dialog.
+In Simple mode, report views and CSV exports omit account codes, and the balance
+sheet presents totals rather than the individual account classification mapping.
 There is no cash-basis conversion, consolidated reporting, or statutory filing.
 
 ## User access

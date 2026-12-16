@@ -149,6 +149,7 @@ final class UpdaterTest extends TestCase
     {
         Updater::installPrepared($this->source, $this->restore, $this->root, $this->storage, $this->root.'/public', '2026-01-02', $this->stage, 1, $this->lock);
         self::assertSame('2026-01-02', trim((string) file_get_contents($this->root.'/VERSION')));
+        self::assertSame('new', file_get_contents($this->root.'/src/fixture.txt'));
         self::assertSame('new', file_get_contents($this->root.'/public/index.php'));
         self::assertSame('custom rewrite rules', file_get_contents($this->root.'/public/.htaccess'));
         self::assertSame('private configuration', file_get_contents($this->root.'/config/local.php'));

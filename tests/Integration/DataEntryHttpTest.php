@@ -140,6 +140,7 @@ final class DataEntryHttpTest extends TestCase
         self::assertSame(200, $this->request('GET', '/entry.js')->getStatusCode());
         self::assertSame(200, $this->request('GET', '/entry/new')->getStatusCode());
         self::assertSame(200, $this->request('GET', '/entry/'.$own)->getStatusCode());
+        self::assertStringContainsString('PDF · 14 B', (string) $this->request('GET', '/entry/'.$own)->getBody());
         self::assertSame(400, $this->request('GET', '/entry/'.$other)->getStatusCode());
         self::assertSame(200, $this->request('GET', '/entry/receipts/'.$ownReceipt)->getStatusCode());
         $deniedStaff = $this->request('GET', '/entry/receipts/'.$staffReceipt);
@@ -343,7 +344,7 @@ final class DataEntryHttpTest extends TestCase
         $installer = new Installer($this->db, dirname(__DIR__, 2).'/database/migrations/001_initial.sql', str_repeat('a', 64));
         self::assertTrue($installer->installed());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertTrue($installer->installed());
         RoleSchema::withoutScopedRoles($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 18 WHERE id = 1');

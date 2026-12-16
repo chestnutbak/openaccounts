@@ -21,9 +21,10 @@ final class EquityClassification
         if ($version < 20) {
             return [];
         }
+        $unmerged = $version >= 22 ? 'AND NOT EXISTS (SELECT 1 FROM category_merges cm WHERE cm.source_id = a.id)' : '';
         return $this->db->query("SELECT a.id, a.code, a.name, a.category, a.active, c.classification
             FROM accounts a LEFT JOIN equity_classifications c ON c.account_id = a.id
-            WHERE a.category IN ('equity', 'income', 'expense') AND a.is_group = 0 ORDER BY a.code, a.id")->fetchAll();
+            WHERE a.category IN ('equity', 'income', 'expense') AND a.is_group = 0 $unmerged ORDER BY a.code, a.id")->fetchAll();
     }
 
     public function classify(int $actor, int $account, string $classification): void
@@ -35,13 +36,15 @@ final class EquityClassification
             if ($user->fetchColumn() !== 'admin') {
                 throw new AccountingError('You do not have permission to change this data.');
             }
-            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 20) {
+            $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
+            if ($version < 20) {
                 throw new AccountingError('Equity classifications need a database update.');
             }
             if (!in_array($classification, ['', 'unrestricted', 'designated'], true)) {
                 throw new AccountingError('Choose a valid equity classification.');
             }
-            $query = $this->db->prepare("SELECT a.id, c.classification FROM accounts a LEFT JOIN equity_classifications c ON c.account_id = a.id WHERE a.id = ? AND a.category IN ('equity', 'income', 'expense') AND a.is_group = 0");
+            $unmerged = $version >= 22 ? 'AND NOT EXISTS (SELECT 1 FROM category_merges cm WHERE cm.source_id = a.id)' : '';
+            $query = $this->db->prepare("SELECT a.id, c.classification FROM accounts a LEFT JOIN equity_classifications c ON c.account_id = a.id WHERE a.id = ? AND a.category IN ('equity', 'income', 'expense') AND a.is_group = 0 $unmerged");
             $query->execute([$account]);
             $row = $query->fetch();
             if (!$row) {

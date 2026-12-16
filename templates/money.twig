@@ -1,47 +1,37 @@
 {% extends 'base.twig' %}
 {% import 'icons.twig' as icons %}
 {% import 'money_forms.twig' as money %}
+{% import 'transaction_type_pill.twig' as transaction_pill %}
 {% block content %}
-<div class="page-heading"><h1>{{ t('money') }}</h1><p class="context-subtitle">{{ t('accounts_funds_intro') }}</p></div>
 {% set active_count = money_accounts|length %}
-{% set fund_transfer_possible = false %}
-{% if fund_transfers_available and fund_report %}
-    {% for source in fund_report.funds %}
-        {% for destination in fund_report.funds %}
-            {% if source.id != destination.id and (not account_funds_available or source.account_id == destination.account_id) %}{% set fund_transfer_possible = true %}{% endif %}
-        {% endfor %}
-    {% endfor %}
-{% endif %}
+<div class="section-heading money-page-heading"><div class="page-heading"><h1>{{ t('money') }}</h1><p class="context-subtitle">{{ t('accounts_funds_intro') }}</p></div>
 {% if user.role != 'reader' %}
-<div class="action-bar">
-    <button type="button" class="button-primary" data-open-dialog="money-in" {{ active_count == 0 ? 'disabled' : '' }}>{{ icons.icon('plus') }} {{ t('money_in') }}</button>
-    <button type="button" class="button-secondary" data-open-dialog="money-out" {{ active_count == 0 ? 'disabled' : '' }}>{{ icons.icon('dash') }} {{ t('money_out') }}</button>
-    <button type="button" class="button-secondary" data-open-dialog="money-transfer" {{ active_count < 2 and not fund_transfer_possible ? 'disabled' : '' }}>{{ t('transfer') }}</button>
-    <details class="action-menu"><summary class="button-secondary">{{ t('more_actions') }}</summary><div>
-        <button class="button-primary" type="button" data-open-dialog="money-opening" {{ active_count == 0 ? 'disabled' : '' }}>{{ t('set_opening') }}</button>
+    <details class="action-menu"><summary class="button-secondary">{{ t('more_actions') }} {{ icons.icon('chevron-down') }}</summary><div>
+        <button type="button" data-open-dialog="money-opening" {{ active_count == 0 ? 'disabled' : '' }}>{{ t('set_opening') }}</button>
         {% if account_funds_available %}<a href="{{ url('/money/bulk') }}">{{ t('bulk_money') }}</a><a href="{{ url('/money/import') }}">{{ t('import_title') }}</a>{% endif %}
     </div></details>
-</div>
-{% if active_count == 0 %}<p>{{ t('money_no_account_action') }}</p>{% endif %}
 {% endif %}
-<section>
-<div class="section-heading"><h2>{{ t('money_accounts') }}</h2>{% if user.role == 'admin' %}<a class="button-secondary" href="{{ url('/admin/money?open=add_account') }}">{{ icons.icon('plus') }} {{ t('add_money_account') }}</a>{% endif %}</div>
+</div>
+{% if user.role != 'reader' and active_count == 0 %}<p>{{ t('money_no_account_action') }}</p>{% endif %}
+<section class="section-card">
+<div class="section-card-header"><h2>{{ t('money_accounts') }}</h2>{% if user.role == 'admin' %}<a class="button-secondary" href="{{ url('/admin/money?open=add_account') }}">{{ icons.icon('plus') }} {{ t('add_money_account') }}</a>{% endif %}</div>
 <div class="scroll"><table><thead><tr><th>{{ t('money_name') }}</th><th>{{ t('money_account_type') }}</th><th class="numeric">{{ t('money_balance') }}</th></tr></thead><tbody>
-{% for account in money_accounts %}<tr><td>{{ account.name }}</td><td>{{ t('money_type.' ~ account.account_type) }}</td><td class="numeric">{{ account.balance|money(company.base_currency) }}</td></tr>
+{% for account in money_accounts %}<tr><td><a href="{{ url('/activity?account=' ~ account.id) }}">{{ account.name }}</a></td><td>{{ t('money_type.' ~ account.account_type) }}</td><td class="numeric">{{ account.balance|money(company.base_currency) }}</td></tr>
 {% else %}<tr><td colspan="3">{{ t('money_empty') }}</td></tr>{% endfor %}
 </tbody></table></div></section>
-<section><div class="section-heading"><h2>{{ t('funds') }}</h2>{% if user.role == 'admin' and fund_report %}<a class="button-secondary" href="{{ url('/admin/money?open=add_fund') }}">{{ icons.icon('plus') }} {{ t('add_fund') }}</a>{% endif %}</div>
+<section class="section-card"><div class="section-card-header"><h2>{{ t('funds') }}</h2>{% if user.role == 'admin' and fund_report %}<a class="button-secondary" href="{{ url('/admin/money?open=add_fund') }}">{{ icons.icon('plus') }} {{ t('add_fund') }}</a>{% endif %}</div>
 {% if fund_report %}
-<div class="scroll"><table><thead><tr><th>{{ t('fund') }}</th><th class="numeric">{{ t('money_balance') }}</th></tr></thead><tbody>
-{% for fund in fund_report.funds %}<tr><td>{{ fund.name }}{% if account_funds_available %} &mdash; {{ fund.account }}{% endif %}</td><td class="numeric">{{ fund.balance|money(company.base_currency) }}</td></tr>
-{% else %}<tr><td colspan="2">{{ t('fund_empty') }}</td></tr>{% endfor %}
+<div class="scroll"><table><thead><tr><th>{{ t('fund') }}</th>{% if account_funds_available %}<th>{{ t('account') }}</th>{% endif %}<th class="numeric">{{ t('money_balance') }}</th></tr></thead><tbody>
+{% for fund in fund_report.funds %}<tr><td><a href="{{ url('/activity?fund=' ~ fund.id) }}">{{ fund.name }}</a></td>{% if account_funds_available %}<td>{{ fund.account ?: '—' }}</td>{% endif %}<td class="numeric">{{ fund.balance|money(company.base_currency) }}</td></tr>
+{% else %}<tr><td colspan="{{ account_funds_available ? 3 : 2 }}">{{ t('fund_empty') }}</td></tr>{% endfor %}
 </tbody></table></div>
 {% else %}<p>{{ t('funds_upgrade') }}</p>{% endif %}</section>
-<section><h2>{{ t('recent_activity') }}</h2>
+<section class="section-card">
+<div class="section-card-header"><h2>{{ t('recent_activity') }}</h2><a href="{{ url('/activity') }}">{{ t(company.experience_mode|default('simple') == 'full' ? 'view_activity' : 'home_view_all') }} {{ icons.icon('arrow-right') }}</a></div>
 <div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('money_choose') }}</th><th>{{ t('fund') }}</th><th>{{ t('description') }}</th><th>{{ t('import_type') }}</th><th class="numeric">{{ t('amount') }}</th></tr></thead><tbody>
-{% for item in history %}<tr><td>{{ item.entry_date|display_date }}</td><td>{{ item.account ?: '—' }}</td><td>{{ item.fund ?: '—' }}</td><td><a data-transaction-url="{{ url('/transactions/' ~ item.activity_type ~ '/' ~ item.id) }}" href="{{ item.activity_type == 'fund_transfer' ? url('/transactions/fund_transfer/' ~ item.id) : url('/journals/' ~ item.id) }}">{{ item.description }}</a></td><td>{{ t(item.activity_type == 'fund_transfer' ? 'transfer' : item.kind) }}</td><td class="numeric {{ item.kind|default('') == 'money_in' ? 'amount-positive' : (item.kind|default('') == 'money_out' ? 'amount-negative' : '') }}">{{ item.amount|money(company.base_currency) }}</td></tr>
+{% for item in history %}<tr><td>{{ item.entry_date|display_date }}</td><td>{{ item.account ?: '—' }}</td><td>{{ item.fund ?: '—' }}</td><td><a data-transaction-url="{{ url('/transactions/' ~ item.activity_type ~ '/' ~ item.id) }}" href="{{ item.activity_type == 'fund_transfer' ? url('/transactions/fund_transfer/' ~ item.id) : url('/journals/' ~ item.id) }}">{{ item.description }}</a></td><td>{{ transaction_pill.pill(item.activity_type == 'fund_transfer' ? 'transfer' : item.kind, t(item.activity_type == 'fund_transfer' ? 'transfer' : (item.kind == 'journal' ? 'manual_journal_entry' : item.kind))) }}</td><td class="numeric {{ item.kind|default('') == 'money_in' ? 'amount-positive' : (item.kind|default('') == 'money_out' ? 'amount-negative' : '') }}">{{ item.amount|money(company.base_currency) }}</td></tr>
 {% else %}<tr><td colspan="6">{{ t('money_no_activity') }}</td></tr>{% endfor %}
-</tbody></table></div><a href="{{ url('/activity') }}">{{ t('view_activity') }}</a></section>
+</tbody></table></div><div class="section-card-footer"><span>{{ t('money_recent_showing')|replace({'%count%': history|length}) }}</span><a href="{{ url('/activity') }}">{{ t(company.experience_mode|default('simple') == 'full' ? 'view_activity' : 'home_view_all') }} {{ icons.icon('arrow-right') }}</a></div></section>
 {% if user.role != 'reader' %}
 <dialog class="modal" id="money-opening" aria-labelledby="money-opening-title">
     <div class="dialog-heading"><h2 id="money-opening-title">{{ t('set_opening') }}</h2><button type="button" class="modal-close" data-close-dialog aria-label="{{ t('close') }}">{{ icons.icon('x') }}</button></div>

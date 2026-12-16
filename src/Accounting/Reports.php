@@ -21,12 +21,17 @@ final class Reports
         if ($start > $end) {
             throw new AccountingError('Report end precedes its start.');
         }
+        $merged = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 22;
+        $mergeJoin = $merged ? 'LEFT JOIN category_merges cm ON cm.source_id = l.account_id' : '';
+        $accountId = $merged ? 'COALESCE(cm.target_id, l.account_id)' : 'l.account_id';
+        $excludeMerged = $merged ? 'WHERE NOT EXISTS (SELECT 1 FROM category_merges hidden WHERE hidden.source_id = a.id)' : '';
         $sql = "SELECT a.id, a.code, a.name, a.category, a.currency,
             COALESCE(SUM(CASE WHEN j.entry_date < ? THEN CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END ELSE 0 END), 0) AS opening,
             COALESCE(SUM(CASE WHEN j.entry_date >= ? THEN CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END ELSE 0 END), 0) AS movement,
             COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END), 0) AS closing
             FROM accounts a
-            LEFT JOIN (journal_lines l JOIN journals j ON j.id = l.journal_id AND j.status = 'posted' AND j.entry_date <= ?) ON l.account_id = a.id
+            LEFT JOIN (journal_lines l JOIN journals j ON j.id = l.journal_id AND j.status = 'posted' AND j.entry_date <= ? $mergeJoin) ON $accountId = a.id
+            $excludeMerged
             GROUP BY a.id, a.code, a.name, a.category, a.currency ORDER BY a.code";
         $statement = $this->db->prepare($sql);
         $statement->execute([$start, $start, $end]);
@@ -58,15 +63,25 @@ final class Reports
         if ($account < 1 || $start > $end) {
             throw new AccountingError('Choose an account and a valid date range.');
         }
-        $opening = $this->db->prepare("SELECT COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END), 0) FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = ? AND j.status = 'posted' AND j.entry_date < ?");
+        $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
+        if ($version >= 22) {
+            $destination = $this->db->prepare('SELECT target_id FROM category_merges WHERE source_id = ?');
+            $destination->execute([$account]);
+            $mergedInto = $destination->fetchColumn();
+            if ($mergedInto !== false) {
+                $account = (int) $mergedInto;
+            }
+        }
+        $mergeJoin = $version >= 22 ? 'LEFT JOIN category_merges cm ON cm.source_id = l.account_id' : '';
+        $accountId = $version >= 22 ? 'COALESCE(cm.target_id, l.account_id)' : 'l.account_id';
+        $opening = $this->db->prepare("SELECT COALESCE(SUM(CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END), 0) FROM journal_lines l JOIN journals j ON j.id = l.journal_id $mergeJoin WHERE $accountId = ? AND j.status = 'posted' AND j.entry_date < ?");
         $opening->execute([$account, $start]);
         $running = BigDecimal::of((string) $opening->fetchColumn());
         $result = ['opening' => (string) $running, 'lines' => []];
-        $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
         $funds = $version >= 8
             ? '(SELECT GROUP_CONCAT(DISTINCT f.name ORDER BY f.name SEPARATOR \', \') FROM journal_account_funds af JOIN funds f ON f.id = af.fund_id WHERE af.journal_id = j.id)'
             : ($version >= 5 ? '(SELECT f.name FROM journal_funds jf JOIN funds f ON f.id = jf.fund_id WHERE jf.journal_id = COALESCE(j.reversal_of, j.id))' : 'NULL');
-        $statement = $this->db->prepare("SELECT j.id AS journal_id, j.entry_date, j.description, j.kind, l.side, l.currency, l.amount, l.rate, l.base_amount, l.position_delta, $funds AS funds FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = ? AND j.status = 'posted' AND j.entry_date BETWEEN ? AND ? ORDER BY j.entry_date, j.id, l.id");
+        $statement = $this->db->prepare("SELECT j.id AS journal_id, j.entry_date, j.description, j.kind, l.side, l.currency, l.amount, l.rate, l.base_amount, l.position_delta, $funds AS funds FROM journal_lines l JOIN journals j ON j.id = l.journal_id $mergeJoin WHERE $accountId = ? AND j.status = 'posted' AND j.entry_date BETWEEN ? AND ? ORDER BY j.entry_date, j.id, l.id");
         $statement->execute([$account, $start, $end]);
         foreach ($statement->fetchAll() as $line) {
             $value = BigDecimal::of($line['base_amount']);
@@ -92,8 +107,8 @@ final class Reports
         }
         $allowed = [];
         $unassigned = 0;
+        $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
         if ($fund !== null) {
-            $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
             if ($version < 5) {
                 throw new AccountingError('Fund reports need a database update.');
             }
@@ -128,8 +143,10 @@ final class Reports
                 }
             }
         }
+        $mergeJoin = $version >= 22 ? 'LEFT JOIN category_merges cm ON cm.source_id = l.account_id' : '';
+        $accountId = $version >= 22 ? 'COALESCE(cm.target_id, l.account_id)' : 'l.account_id';
         $statement = $this->db->prepare("SELECT j.id AS journal_id, a.id, a.code, a.name, a.category, l.side, l.base_amount
-            FROM journals j JOIN journal_lines l ON l.journal_id = j.id JOIN accounts a ON a.id = l.account_id
+            FROM journals j JOIN journal_lines l ON l.journal_id = j.id $mergeJoin JOIN accounts a ON a.id = $accountId
             WHERE j.status = 'posted' AND j.entry_date BETWEEN ? AND ? AND a.category IN ('income', 'expense') ORDER BY a.category, a.code, a.id");
         $statement->execute([$start, $end]);
         $rows = [];
@@ -192,8 +209,10 @@ final class Reports
             $filter = 'l.account_id = ?';
             $selected = $account;
         }
+        $categoryMerge = $version >= 22 ? 'LEFT JOIN category_merges cm ON cm.source_id = x.account_id' : '';
+        $categoryAccount = $version >= 22 ? 'COALESCE(cm.target_id, x.account_id)' : 'x.account_id';
         $statement = $this->db->prepare("SELECT j.id AS journal_id, l.id AS line_id, j.entry_date, j.description, l.side, l.base_amount,
-            (SELECT GROUP_CONCAT(DISTINCT a.name ORDER BY a.code SEPARATOR ', ') FROM journal_lines x JOIN accounts a ON a.id = x.account_id WHERE x.journal_id = j.id AND a.category IN ('income', 'expense')) AS category
+            (SELECT GROUP_CONCAT(DISTINCT a.name ORDER BY a.code SEPARATOR ', ') FROM journal_lines x $categoryMerge JOIN accounts a ON a.id = $categoryAccount WHERE x.journal_id = j.id AND a.category IN ('income', 'expense')) AS category
             FROM journals j JOIN journal_lines l ON l.journal_id = j.id JOIN money_accounts m ON m.account_id = l.account_id $join
             WHERE j.status = 'posted' AND j.entry_date BETWEEN ? AND ? AND $filter ORDER BY j.entry_date, j.id, l.id");
         $statement->execute([$start, $end, $selected]);

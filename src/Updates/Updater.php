@@ -70,6 +70,7 @@ final class Updater
         $marker = $storage.'/maintenance.json';
         $started = false;
         $ownMarker = false;
+        $deployment = null;
         try {
             if (file_exists($marker)) {
                 throw new \RuntimeException('An earlier update requires administrator recovery.');
@@ -83,6 +84,19 @@ final class Updater
             $ownMarker = true;
             self::marker($marker, ['state' => 'backup', 'release' => $tag]);
             $backup = VerifiedBackup::create($source, $restore, $root, $storage, $stage.'/database');
+            $deployment = $root.'/.openaccounts-release-'.bin2hex(random_bytes(16));
+            if (!mkdir($deployment, 0700)) {
+                throw new \RuntimeException('Cannot create private deployment workspace.');
+            }
+            foreach (self::PATHS as $path) {
+                $target = $deployment.'/'.$path;
+                $parent = dirname($target);
+                if (!is_dir($parent) && !mkdir($parent, 0700, true)) {
+                    throw new \RuntimeException('Cannot create private deployment directory.');
+                }
+                self::copyPath($stage.'/'.$path, $target);
+            }
+            self::makeReadable($deployment);
             self::marker($marker, ['state' => 'migrating', 'release' => $tag, 'backup' => $backup]);
             $started = true;
             Migrations::run($source, $stage.'/database');
@@ -96,7 +110,7 @@ final class Updater
                 if (!is_dir(dirname($old)) && !mkdir(dirname($old), 0700, true)) {
                     throw new \RuntimeException('Cannot prepare previous-release directory.');
                 }
-                if (!rename($root.'/'.$path, $old) || !rename($stage.'/'.$path, $root.'/'.$path)) {
+                if (!rename($root.'/'.$path, $old) || !rename($deployment.'/'.$path, $root.'/'.$path)) {
                     throw new \RuntimeException('Cannot replace application path: '.$path);
                 }
             }
@@ -105,18 +119,49 @@ final class Updater
             }
             Database::audit($source, $actor, 'application.updated', ['release' => $tag]);
             self::removeTree($rollback);
+            self::removeTree($deployment);
             self::removeTree(dirname($stage));
             if (!unlink($marker)) {
                 throw new \RuntimeException('Cannot end maintenance mode.');
             }
         } catch (\Throwable $e) {
-            if ($ownMarker && !$started && is_file($marker) && !unlink($marker)) {
-                throw new \RuntimeException('Update failed and maintenance mode could not be cleared.', 0, $e);
+            if ($ownMarker && !$started) {
+                if ($deployment !== null && is_dir($deployment)) {
+                    self::removeTree($deployment);
+                }
+                if (is_file($marker) && !unlink($marker)) {
+                    throw new \RuntimeException('Update failed and maintenance mode could not be cleared.', 0, $e);
+                }
             }
             if ($started) {
                 throw new \RuntimeException('Update failed after live changes began. Maintenance remains active; restore the verified backup using the recovery instructions.', 0, $e);
             }
             throw $e;
+        }
+    }
+
+    private static function copyPath(string $source, string $target): void
+    {
+        if (is_link($source)) {
+            throw new \RuntimeException('Release contains an unsupported symbolic link.');
+        }
+        if (is_dir($source)) {
+            if (!mkdir($target, 0700)) {
+                throw new \RuntimeException('Cannot create private deployment directory.');
+            }
+            $entries = scandir($source);
+            if ($entries === false) {
+                throw new \RuntimeException('Cannot inspect staged deployment directory.');
+            }
+            foreach ($entries as $entry) {
+                if ($entry !== '.' && $entry !== '..') {
+                    self::copyPath($source.'/'.$entry, $target.'/'.$entry);
+                }
+            }
+            return;
+        }
+        if (!is_file($source) || !copy($source, $target)) {
+            throw new \RuntimeException('Cannot copy staged deployment file.');
         }
     }
 

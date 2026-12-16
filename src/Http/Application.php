@@ -541,7 +541,23 @@ final class Application
         return false;
     }
 
-    private function activityQuery(int $schema, bool $moneyOnly = false, ?string $start = null, ?string $end = null, ?int $accountId = null, ?int $fundId = null, string $search = ''): string
+    private function activityReceiptIds(int $schema): string
+    {
+        if ($schema < 9) {
+            return 'SELECT NULL WHERE 1 = 0';
+        }
+        $active = $schema >= 11 ? ' WHERE removed_at IS NULL' : '';
+        $receipts = 'SELECT journal_id FROM expense_receipts'.$active;
+        if ($schema < 10) {
+            return $receipts;
+        }
+        return "WITH RECURSIVE receipt_chain (journal_id) AS ($receipts UNION DISTINCT
+            SELECT c.replacement_id FROM correction_requests c JOIN receipt_chain r ON c.target_id = r.journal_id
+            WHERE c.target_type = 'journal' AND c.status = 'approved' AND c.replacement_id IS NOT NULL)
+            SELECT journal_id FROM receipt_chain";
+    }
+
+    private function activityQuery(int $schema, bool $moneyOnly = false, ?string $start = null, ?string $end = null, ?int $accountId = null, ?int $fundId = null, string $search = '', string $receiptStatus = ''): string
     {
         $filter = $moneyOnly ? ' AND EXISTS (SELECT 1 FROM journal_lines cash JOIN money_accounts m ON m.account_id = cash.account_id WHERE cash.journal_id = j.id)' : '';
         $journalDates = ($start !== null ? ' AND j.entry_date >= '.$this->db->quote($start) : '').($end !== null ? ' AND j.entry_date <= '.$this->db->quote($end) : '');
@@ -572,8 +588,23 @@ final class Application
             if ($schema >= 8) {
                 $filter .= ' OR EXISTS (SELECT 1 FROM journal_account_funds search_allocation JOIN funds search_fund ON search_fund.id = search_allocation.fund_id WHERE search_allocation.journal_id = j.id AND LOCATE('.$term.', search_fund.name) > 0)';
             }
+            if ($schema >= 3) {
+                $amountJoin = $schema >= 8 && $fundId !== null ? ' LEFT JOIN journal_account_funds search_fund ON search_fund.journal_id = x.journal_id AND search_fund.account_id = x.account_id' : '';
+                $amountFilter = ($accountId !== null ? ' AND x.account_id = '.$accountId : '').($fundId !== null && $schema >= 8 ? ' AND search_fund.fund_id = '.$fundId : '');
+                $debit = "SUM(CASE WHEN x.side = 'debit' THEN x.base_amount ELSE 0 END)";
+                $credit = "SUM(CASE WHEN x.side = 'credit' THEN x.base_amount ELSE 0 END)";
+                $amount = $accountId !== null || $fundId !== null ? "$debit - $credit"
+                    : "CASE WHEN COUNT(DISTINCT x.account_id) > 1 AND $debit > 0 AND $credit > 0 THEN GREATEST($debit, $credit) ELSE $debit - $credit END";
+                $filter .= " OR LOCATE($term, CAST(COALESCE((SELECT $amount FROM journal_lines x JOIN money_accounts xm ON xm.account_id = x.account_id $amountJoin WHERE x.journal_id = j.id $amountFilter), (SELECT SUM(CASE WHEN x.side = 'debit' THEN x.base_amount ELSE 0 END) FROM journal_lines x WHERE x.journal_id = j.id)) AS CHAR)) > 0";
+            }
             $filter .= ')';
-            $transferFilter .= ' AND (LOCATE('.$term.', t.description) > 0 OR LOCATE('.$term.', src.name) > 0 OR LOCATE('.$term.', dst.name) > 0'.($schema >= 8 ? ' OR LOCATE('.$term.', a.name) > 0' : '').')';
+            $transferFilter .= ' AND (LOCATE('.$term.', t.description) > 0 OR LOCATE('.$term.', src.name) > 0 OR LOCATE('.$term.', dst.name) > 0 OR LOCATE('.$term.', CAST(t.amount AS CHAR)) > 0'.($schema >= 8 ? ' OR LOCATE('.$term.', a.name) > 0' : '').')';
+        }
+        if ($receiptStatus !== '') {
+            $filter .= ' AND j.id '.($receiptStatus === 'with' ? 'IN' : 'NOT IN').' ('.$this->activityReceiptIds($schema).')';
+            if ($receiptStatus === 'with') {
+                $transferFilter .= ' AND 1 = 0';
+            }
         }
         $query = "SELECT j.id, j.entry_date, j.description, 'journal' AS activity_type, NULL AS account, NULL AS fund, NULL AS amount FROM journals j WHERE j.status = 'posted'".$filter.$journalDates;
         if ($schema >= 7) {
@@ -587,9 +618,9 @@ final class Application
     }
 
     /** @return list<array<string, mixed>> */
-    private function recentActivity(int $schema, int $limit, bool $moneyOnly = false, int $offset = 0, ?string $monthStart = null, ?string $monthEnd = null, ?int $accountId = null, ?int $fundId = null, string $search = ''): array
+    private function recentActivity(int $schema, int $limit, bool $moneyOnly = false, int $offset = 0, ?string $monthStart = null, ?string $monthEnd = null, ?int $accountId = null, ?int $fundId = null, string $search = '', string $receiptStatus = ''): array
     {
-        $query = $this->activityQuery($schema, $moneyOnly, $monthStart, $monthEnd, $accountId, $fundId, $search);
+        $query = $this->activityQuery($schema, $moneyOnly, $monthStart, $monthEnd, $accountId, $fundId, $search, $receiptStatus);
         $items = $this->db->query($query.' ORDER BY entry_date DESC, id DESC, activity_type DESC LIMIT '.(int) $limit.' OFFSET '.(int) $offset)->fetchAll();
         $ids = array_column(array_values(array_filter($items, static fn (array $item): bool => $item['activity_type'] === 'journal')), 'id');
         if ($schema < 3 || $ids === []) {
@@ -654,21 +685,21 @@ final class Application
         return $items;
     }
 
-    private function latestActivityDate(int $schema, ?string $before = null, ?int $accountId = null, ?int $fundId = null, string $search = ''): ?string
+    private function latestActivityDate(int $schema, ?string $before = null, ?int $accountId = null, ?int $fundId = null, string $search = '', string $receiptStatus = ''): ?string
     {
         $end = $before === null ? null : (new \DateTimeImmutable($before))->modify('-1 day')->format('Y-m-d');
-        $query = $this->activityQuery($schema, false, null, $end, $accountId, $fundId, $search);
+        $query = $this->activityQuery($schema, false, null, $end, $accountId, $fundId, $search, $receiptStatus);
         $date = $this->db->query('SELECT MAX(entry_date) FROM ('.$query.') dates')->fetchColumn();
         return is_string($date) ? $date : null;
     }
 
     /** @return array{in: string, out: string, net: string} */
-    private function activitySummary(int $schema, string $start, string $end, ?int $accountId, ?int $fundId, string $search): array
+    private function activitySummary(int $schema, ?string $start, ?string $end, ?int $accountId, ?int $fundId, string $search, string $receiptStatus = ''): array
     {
         if ($schema < 3) {
             return ['in' => '0', 'out' => '0', 'net' => '0'];
         }
-        $matching = $this->activityQuery($schema, false, $start, $end, $accountId, $fundId, $search);
+        $matching = $this->activityQuery($schema, false, $start, $end, $accountId, $fundId, $search, $receiptStatus);
         $allocationJoin = $schema >= 8 ? ' LEFT JOIN journal_account_funds allocation ON allocation.journal_id = l.journal_id AND allocation.account_id = l.account_id' : '';
         $lineFilter = $accountId === null ? '' : ' AND l.account_id = '.$accountId;
         if ($fundId !== null && $schema >= 8) {
@@ -686,6 +717,131 @@ final class Application
         $in = BigDecimal::of((string) $totals['money_in']);
         $out = BigDecimal::of((string) $totals['money_out']);
         return ['in' => (string) $in, 'out' => (string) $out, 'net' => (string) $in->minus($out)];
+    }
+
+    /** @param list<array<string, mixed>> $items
+     * @return list<array<string, mixed>>
+     */
+    private function activityPageDetails(array $items, int $schema, ?string $start, ?string $end, ?int $accountId, ?int $fundId, bool $full): array
+    {
+        $ids = array_column(array_values(array_filter($items, static fn (array $item): bool => $item['activity_type'] === 'journal')), 'id');
+        $receiptIds = [];
+        $categories = [];
+        if ($ids !== []) {
+            $placeholders = implode(',', array_fill(0, count($ids), '?'));
+            if ($schema >= 9) {
+                $query = $this->db->prepare('SELECT id FROM journals WHERE id IN ('.$placeholders.') AND id IN ('.$this->activityReceiptIds($schema).')');
+                $query->execute($ids);
+                $receiptIds = array_fill_keys(array_map('intval', $query->fetchAll(PDO::FETCH_COLUMN)), true);
+            }
+            if ($full && $schema >= 3) {
+                $merge = $schema >= 22 ? 'LEFT JOIN category_merges cm ON cm.source_id = l.account_id' : '';
+                $category = $schema >= 22 ? 'COALESCE(cm.target_id, l.account_id)' : 'l.account_id';
+                $query = $this->db->prepare("SELECT l.journal_id, GROUP_CONCAT(DISTINCT CONCAT(a.code, ' ', a.name) ORDER BY a.code SEPARATOR ', ') AS category
+                    FROM journal_lines l $merge JOIN accounts a ON a.id = $category
+                    LEFT JOIN money_accounts m ON m.account_id = l.account_id
+                    WHERE l.journal_id IN ($placeholders) AND m.account_id IS NULL GROUP BY l.journal_id");
+                $query->execute($ids);
+                $categories = array_column($query->fetchAll(), 'category', 'journal_id');
+            }
+        }
+        $balances = [];
+        if ($full && ($accountId !== null || $fundId !== null)) {
+            $join = '';
+            $filter = $accountId === null ? '' : ' AND l.account_id = '.$accountId;
+            if ($fundId !== null) {
+                $join = $schema >= 8
+                    ? ' LEFT JOIN journal_account_funds jaf ON jaf.journal_id = j.id AND jaf.account_id = l.account_id LEFT JOIN funds df ON df.account_id = l.account_id AND df.is_default = 1'
+                    : ' LEFT JOIN journal_funds jf ON jf.journal_id = j.id LEFT JOIN journal_funds original ON original.journal_id = j.reversal_of';
+                $filter .= $schema >= 8 ? ' AND COALESCE(jaf.fund_id, df.id) = '.$fundId : ' AND COALESCE(jf.fund_id, original.fund_id, 1) = '.$fundId;
+            }
+            $journalEnd = $end === null ? '' : ' AND j.entry_date <= '.$this->db->quote($end);
+            $transferEnd = $end === null ? '' : ' AND t.transfer_date <= '.$this->db->quote($end);
+            $movements = "SELECT j.id, j.entry_date, 'journal' AS activity_type, SUM(CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END) AS impact
+                FROM journals j JOIN journal_lines l ON l.journal_id = j.id JOIN money_accounts m ON m.account_id = l.account_id $join
+                WHERE j.status = 'posted' $journalEnd $filter GROUP BY j.id, j.entry_date";
+            if ($fundId !== null && $schema >= 7) {
+                $accountFilter = $accountId !== null && $schema >= 8 ? ' AND f.account_id = '.$accountId : ($accountId !== null ? ' AND 1 = 0' : '');
+                $movements .= " UNION ALL SELECT t.id, t.transfer_date, 'fund_transfer', CASE WHEN t.to_fund_id = $fundId THEN t.amount ELSE -t.amount END
+                    FROM fund_transfers t JOIN funds f ON f.id = t.from_fund_id
+                    WHERE (t.from_fund_id = $fundId OR t.to_fund_id = $fundId) $transferEnd $accountFilter";
+            } elseif ($fundId === null && $schema >= 8) {
+                $movements .= " UNION ALL SELECT t.id, t.transfer_date, 'fund_transfer', 0 FROM fund_transfers t JOIN funds f ON f.id = t.from_fund_id
+                    WHERE f.account_id = $accountId $transferEnd";
+            }
+            $query = $this->db->query("SELECT id, activity_type, balance FROM (
+                SELECT id, entry_date, activity_type, SUM(impact) OVER (ORDER BY entry_date, id, activity_type ROWS UNBOUNDED PRECEDING) AS balance FROM ($movements) movements
+                ) running".($start === null ? '' : ' WHERE entry_date >= '.$this->db->quote($start)));
+            foreach ($query->fetchAll() as $row) {
+                $balances[$row['activity_type'].':'.$row['id']] = (string) $row['balance'];
+            }
+        }
+        foreach ($items as &$item) {
+            $id = (int) $item['id'];
+            $item['has_receipt'] = $item['activity_type'] === 'journal' && isset($receiptIds[$id]);
+            $item['category_codes'] = $item['activity_type'] === 'journal' ? ($categories[$id] ?? '') : '';
+            $item['running_balance'] = $balances[$item['activity_type'].':'.$id] ?? null;
+        }
+        unset($item);
+        return $items;
+    }
+
+    /** @param array<string, mixed> $query
+     * @return array{period: string, month: string, year: int, start: ?string, end: ?string, params: array<string, string>}
+     */
+    private function activityPeriod(array $query, string $defaultDate): array
+    {
+        $period = $this->text($query, 'period') ?: 'month';
+        if (!in_array($period, ['month', 'calendar', 'fiscal', 'all', 'custom'], true)) {
+            throw new AccountingError('Choose a valid activity period.');
+        }
+        $month = $this->text($query, 'month') ?: ($this->text($query, 'anchor') ?: substr($defaultDate, 0, 7));
+        if (!preg_match('/^(\d{4})-(\d{2})$/D', $month, $parts) || (int) $parts[1] < 1000 || !checkdate((int) $parts[2], 1, (int) $parts[1])) {
+            throw new AccountingError('Choose a valid activity month.');
+        }
+        $year = (int) $parts[1];
+        $fiscalStart = $this->company['fiscal_start'] ?? '01-01';
+        Amounts::date('2001-'.$fiscalStart);
+        $anchorDay = $month === substr($defaultDate, 0, 7) ? substr($defaultDate, 5) : substr($month, 5).'-01';
+        if ($period === 'fiscal' && $anchorDay < $fiscalStart) {
+            $year = max(1000, $year - 1);
+        }
+        $hasYear = array_key_exists('year_choice', $query) || array_key_exists('year', $query);
+        $selectedYear = array_key_exists('year_choice', $query) ? $this->text($query, 'year_choice') : $this->text($query, 'year');
+        if ($hasYear) {
+            if (!preg_match('/^[0-9]{4}$/D', $selectedYear) || (int) $selectedYear < 1000) {
+                throw new AccountingError('Choose a valid activity year.');
+            }
+            $year = (int) $selectedYear;
+        }
+        if ($period === 'month') {
+            $monthChoice = array_key_exists('month_choice', $query) ? $this->text($query, 'month_choice') : $parts[2];
+            $month = sprintf('%04d-%s', $year, $monthChoice);
+            if (!preg_match('/^\d{4}-(\d{2})$/D', $month, $monthParts) || !checkdate((int) $monthParts[1], 1, $year)) {
+                throw new AccountingError('Choose a valid activity month.');
+            }
+            $start = $month.'-01';
+            $end = (new \DateTimeImmutable($start))->modify('last day of this month')->format('Y-m-d');
+            $params = ['month' => $month];
+        } elseif ($period === 'calendar' || $period === 'fiscal') {
+            $start = sprintf('%04d-', $year).($period === 'fiscal' ? $fiscalStart : '01-01');
+            $end = $year === 9999 ? '9999-12-31' : (new \DateTimeImmutable($start))->modify('+1 year -1 day')->format('Y-m-d');
+            $month = substr($start, 0, 7);
+            $params = ['period' => $period, 'year' => (string) $year];
+        } elseif ($period === 'custom') {
+            $hasDates = array_key_exists('start', $query) || array_key_exists('end', $query);
+            $start = $this->dateFormat->parse($hasDates ? $this->text($query, 'start') : $month.'-01', 'start');
+            $end = $this->dateFormat->parse($hasDates ? $this->text($query, 'end') : (new \DateTimeImmutable($month.'-01'))->modify('last day of this month')->format('Y-m-d'), 'end');
+            if ($start > $end) {
+                throw new AccountingError('Report end precedes its start.');
+            }
+            $month = substr($start, 0, 7);
+            $params = ['period' => 'custom', 'start' => $start, 'end' => $end];
+        } else {
+            $start = $end = null;
+            $params = ['period' => 'all'];
+        }
+        return ['period' => $period, 'month' => $month, 'year' => $year, 'start' => $start, 'end' => $end, 'params' => $params];
     }
 
     /** @return array<string, mixed> */
@@ -1366,12 +1522,21 @@ final class Application
                         throw new AccountingError('Choose income or expense.');
                     }
                     $this->ledger->addAccount($actor, 'C'.bin2hex(random_bytes(12)), $this->text($input, 'name'), $category, null);
+                } elseif ($this->text($input, 'action') === 'merge') {
+                    if ($this->text($input, 'confirm') !== '1') {
+                        throw new AccountingError('Confirm the category merge.');
+                    }
+                    $this->ledger->mergeCategory($actor, $this->id($input, 'id'), $this->id($input, 'target'));
                 } else {
                     throw new AccountingError('Choose a category action.');
                 }
                 return $this->redirect($response, '/admin/categories');
             }
-            return $this->view($response, 'admin_categories', ['categories' => array_values(array_filter($this->ledger->accounts(), static fn (array $account): bool => in_array($account['category'], ['income', 'expense'], true) && !$account['is_group']))]);
+            return $this->view($response, 'admin_categories', [
+                'categories' => array_values(array_filter($this->ledger->accounts(), static fn (array $account): bool => in_array($account['category'], ['income', 'expense'], true) && !$account['is_group'])),
+                'category_merges' => $this->ledger->categoryMerges(),
+                'category_merge_available' => (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 22,
+            ]);
         }
         if ($path === '/admin/experience') {
             if ($post) {
@@ -1651,7 +1816,8 @@ final class Application
             $accountId = $this->text($query, 'account') === '' ? null : $this->id($query, 'account');
             $fundId = $this->text($query, 'fund') === '' ? null : $this->id($query, 'fund');
             $search = trim($this->text($query, 'search'));
-            if (mb_strlen($search) > 160 || ($accountId !== null && $schema < 3) || ($fundId !== null && $schema < 5)) {
+            $receiptStatus = $this->text($query, 'receipt');
+            if (!in_array($receiptStatus, ['', 'with', 'missing'], true) || mb_strlen($search) > 160 || ($accountId !== null && $schema < 3) || ($fundId !== null && $schema < 5)) {
                 throw new AccountingError('Choose valid activity filters.');
             }
             $moneyAccounts = $schema >= 3 ? $this->ledger->moneyAccounts() : [];
@@ -1660,36 +1826,63 @@ final class Application
                 || ($fundId !== null && !in_array($fundId, array_column($funds, 'id'), true))) {
                 throw new AccountingError('Choose a valid account and fund.');
             }
-            $month = $this->text($query, 'month');
-            if (array_key_exists('year_choice', $query) || array_key_exists('month_choice', $query)) {
-                $month = $this->text($query, 'year_choice').'-'.$this->text($query, 'month_choice');
+            $defaultDate = $this->latestActivityDate($schema, null, $accountId, $fundId, $search, $receiptStatus) ?? (new \DateTimeImmutable('now', new \DateTimeZone($this->company['timezone'])))->format('Y-m-d');
+            $defaultMonth = substr($defaultDate, 0, 7);
+            $range = $this->activityPeriod($query, $defaultDate);
+            ['period' => $period, 'month' => $month, 'year' => $year, 'start' => $start, 'end' => $end, 'params' => $periodParams] = $range;
+            $full = ($this->company['experience_mode'] ?? 'simple') === 'full';
+            $showRunning = $full && ($accountId !== null || $fundId !== null);
+            $filters = array_filter(['account' => $accountId, 'fund' => $fundId, 'receipt' => $receiptStatus, 'search' => $search], static fn ($value): bool => $value !== null && $value !== '');
+            if ($this->text($query, 'export') === 'csv') {
+                $rows = [array_merge([$this->translate('date'), $this->translate('account_fund'), $this->translate('description'), $this->translate('import_type'), $this->translate('amount')], $full ? [$this->translate('activity_category_code')] : [], $showRunning ? [$this->translate('activity_running_balance')] : [])];
+                $offset = 0;
+                do {
+                    $batch = $this->recentActivity($schema, 500, false, $offset, $start, $end, $accountId, $fundId, $search, $receiptStatus);
+                    $batch = $this->activityPageDetails($batch, $schema, $start, $end, $accountId, $fundId, $full);
+                    foreach ($batch as $item) {
+                        $kind = $item['activity_type'] === 'fund_transfer' ? 'transfer' : ($item['kind'] ?? 'journal');
+                        $row = [$item['entry_date'], implode(' / ', array_filter([$item['account'], $item['fund']])), $item['description'], $this->translate($kind === 'journal' ? 'manual_journal_entry' : $kind), $item['amount'] ?? ''];
+                        if ($full) {
+                            $row[] = $item['category_codes'];
+                        }
+                        if ($showRunning) {
+                            $row[] = $item['running_balance'] ?? '';
+                        }
+                        $rows[] = $row;
+                    }
+                    $offset += count($batch);
+                } while (count($batch) === 500);
+                $response->getBody()->write(Reports::csv($rows));
+                return $response->withHeader('Content-Type', 'text/csv; charset=utf-8')->withHeader('Content-Disposition', 'attachment; filename="activity.csv"');
             }
-            if ($month === '') {
-                $month = substr($this->latestActivityDate($schema, null, $accountId, $fundId, $search) ?? (new \DateTimeImmutable('now', new \DateTimeZone($this->company['timezone'])))->format('Y-m-d'), 0, 7);
-            }
-            if (!preg_match('/^(\d{4})-(\d{2})$/D', $month, $parts) || (int) $parts[1] < 1000 || !checkdate((int) $parts[2], 1, (int) $parts[1])) {
-                throw new AccountingError('Choose a valid activity month.');
-            }
-            $start = $month.'-01';
-            $end = (new \DateTimeImmutable($start))->modify('last day of this month')->format('Y-m-d');
-            $items = $this->recentActivity($schema, 51, false, ($page - 1) * 50, $start, $end, $accountId, $fundId, $search);
+            $items = $this->recentActivity($schema, 51, false, ($page - 1) * 50, $start, $end, $accountId, $fundId, $search, $receiptStatus);
             $next = count($items) > 50;
             if ($next) {
                 array_pop($items);
             }
-            $older = $next ? null : $this->latestActivityDate($schema, $start, $accountId, $fundId, $search);
-            $filters = array_filter(['account' => $accountId, 'fund' => $fundId, 'search' => $search], static fn ($value): bool => $value !== null && $value !== '');
+            $items = $this->activityPageDetails($items, $schema, $start, $end, $accountId, $fundId, $full);
+            $older = $next || $period !== 'month' ? null : $this->latestActivityDate($schema, $start, $accountId, $fundId, $search, $receiptStatus);
             $activityUrl = fn (string $targetMonth, int $targetPage = 1): string => $this->url('/activity?'.http_build_query(['month' => $targetMonth] + ($targetPage > 1 ? ['page' => $targetPage] : []) + $filters, '', '&', PHP_QUERY_RFC3986));
-            $previousMonth = $month === '1000-01' ? null : (new \DateTimeImmutable($start))->modify('-1 month')->format('Y-m');
-            $nextMonth = $month === '9999-12' ? null : (new \DateTimeImmutable($start))->modify('+1 month')->format('Y-m');
+            $pageUrl = fn (int $targetPage): string => $this->url('/activity?'.http_build_query($periodParams + ($targetPage > 1 ? ['page' => $targetPage] : []) + $filters, '', '&', PHP_QUERY_RFC3986));
+            $previousPeriod = $nextPeriod = null;
+            if ($period === 'month') {
+                $previousPeriod = $month === '1000-01' ? null : $activityUrl((new \DateTimeImmutable($start))->modify('-1 month')->format('Y-m'));
+                $nextPeriod = $month === '9999-12' ? null : $activityUrl((new \DateTimeImmutable($start))->modify('+1 month')->format('Y-m'));
+            } elseif ($period === 'calendar' || $period === 'fiscal') {
+                $yearUrl = fn (int $targetYear): string => $this->url('/activity?'.http_build_query(['period' => $period, 'year' => $targetYear] + $filters, '', '&', PHP_QUERY_RFC3986));
+                $previousPeriod = $year > 1000 ? $yearUrl($year - 1) : null;
+                $nextPeriod = $year < 9999 ? $yearUrl($year + 1) : null;
+            }
             return $this->view($response, 'activity', [
                 'activities' => $items, 'page' => $page, 'month' => $month, 'money_accounts' => $moneyAccounts, 'funds' => $funds,
-                'selected_account' => $accountId, 'selected_fund' => $fundId, 'search' => $search,
-                'summary' => $this->activitySummary($schema, $start, $end, $accountId, $fundId, $search),
-                'previous_month_url' => $previousMonth === null ? null : $activityUrl($previousMonth),
-                'next_month_url' => $nextMonth === null ? null : $activityUrl($nextMonth),
-                'previous_page_url' => $page > 1 ? $activityUrl($month, $page - 1) : null,
-                'next_page_url' => $next ? $activityUrl($month, $page + 1) : ($older === null ? null : $activityUrl(substr($older, 0, 7))),
+                'period' => $period, 'period_year' => $year, 'period_start' => $start, 'period_end' => $end,
+                'selected_account' => $accountId, 'selected_fund' => $fundId, 'search' => $search, 'receipt_status' => $receiptStatus,
+                'show_running' => $showRunning, 'filters_active' => $filters !== [] || $period !== 'month' || $month !== $defaultMonth,
+                'export_url' => $this->url('/activity?'.http_build_query($periodParams + ['export' => 'csv'] + $filters, '', '&', PHP_QUERY_RFC3986)),
+                'summary' => $this->activitySummary($schema, $start, $end, $accountId, $fundId, $search, $receiptStatus),
+                'previous_period_url' => $previousPeriod, 'next_period_url' => $nextPeriod,
+                'previous_page_url' => $page > 1 ? $pageUrl($page - 1) : null,
+                'next_page_url' => $next ? $pageUrl($page + 1) : ($older === null ? null : $activityUrl(substr($older, 0, 7))),
                 'next_is_page' => $next,
             ]);
         }
@@ -1839,7 +2032,7 @@ final class Application
                     'account_funds_available' => $schema >= 8,
                 ]);
             }
-            $history = $this->recentActivity($schema, 100, true);
+            $history = $this->recentActivity($schema, 8, true);
             $fundReport = $schema >= 5 ? $this->reports->funds('1000-01-01', '9999-12-31') : null;
             if ($fundReport !== null) {
                 $activeAccounts = array_map('intval', array_column(array_filter($this->ledger->moneyAccounts(), static fn (array $account): bool => (bool) $account['active']), 'id'));
@@ -1926,6 +2119,20 @@ final class Application
                 in_array($this->user['role'], ['admin', 'accountant'], true)
                 || ($this->user['role'] === 'fund_lead' && (new ScopedFundAccess($this->db))->canCreateExpenseOnJournal($actor, $id))
             );
+            $canEdit = false;
+            $editReason = '';
+            if ($type === 'journal' && $details['can_undo'] && in_array($this->user['role'], ['admin', 'accountant'], true)) {
+                if ($schema < 13 || !(bool) ($this->company['corrections_enabled'] ?? false)) {
+                    $editReason = $this->translate('transaction_edit_enable_review');
+                } else {
+                    try {
+                        $this->ledger->correctionTarget($type, $id);
+                        $canEdit = true;
+                    } catch (AccountingError $error) {
+                        $editReason = $this->translateError($error->getMessage());
+                    }
+                }
+            }
             if ($post) {
                 if ($type !== 'journal') {
                     throw new AccountingError('This action is not available for a fund transfer.');
@@ -1954,7 +2161,7 @@ final class Application
                 'transaction' => $details, 'transaction_type' => $type, 'transaction_id' => $id,
                 'receipt_available' => $receiptAvailable, 'can_add_receipt' => $canAddReceipt,
                 'receipts' => $receiptAvailable ? ($scoped ? $receipts->forJournalOnly($id) : $receipts->forJournal($id)) : [],
-                'receipt_removal_available' => $schema >= 11,
+                'receipt_removal_available' => $schema >= 11, 'can_edit_transaction' => $canEdit, 'transaction_edit_reason' => $editReason,
             ]);
         }
         if ($path === '/corrections' || preg_match('#^/corrections/([1-9]\d*)$#D', $path, $correctionMatch)
@@ -2260,15 +2467,22 @@ final class Application
             $cashFlow = null;
             $cashFlowAccounts = [];
             $equityAccounts = [];
+            $equity = null;
             $ledgers = [];
             if ($view === 'income-expense') {
                 $statement = $this->reports->categoryStatement($start, $end, $fundId);
+                $statement['net'] = (string) BigDecimal::of($statement['income'])->minus($statement['expenses']);
             } elseif ($view === 'register' && ($accountId !== null || $fundId !== null)) {
                 $register = $this->reports->register($start, $end, $accountId, $fundId);
             } elseif ($view === 'general-ledger') {
                 if ($accountId !== null && !in_array($accountId, array_map('intval', array_column($accounts, 'id')), true)) {
                     throw new AccountingError('Choose a valid account.');
                 }
+                $mergedCategories = $this->ledger->categoryMerges();
+                if ($accountId !== null && isset($mergedCategories[$accountId])) {
+                    $accountId = $mergedCategories[$accountId];
+                }
+                $accounts = array_values(array_filter($accounts, static fn (array $item): bool => !isset($mergedCategories[(int) $item['id']])));
                 foreach ($accounts as $item) {
                     if ($accountId === null || (int) $item['id'] === $accountId) {
                         $ledgers[] = ['account' => $item, 'data' => $this->reports->generalLedger($start, $end, (int) $item['id'])];
@@ -2315,17 +2529,26 @@ final class Application
                     $rows[] = ['Total', '', $total['opening'], $total['income'], $total['expenses'], $total['adjustments'], $total['net'], $total['ending'], ''];
                 } elseif ($view === 'income-expense') {
                     $rows[] = ['Category', 'Code', 'Account', 'Amount'];
-                    foreach ($statement['rows'] as $item) {
-                        $rows[] = [$item['category'], $item['code'], $item['name'], $item['amount']];
+                    foreach (['income', 'expense'] as $category) {
+                        foreach ($statement['rows'] as $item) {
+                            if ($item['category'] === $category) {
+                                $rows[] = [$item['category'], $item['code'], $item['name'], $item['amount']];
+                            }
+                        }
+                        $rows[] = [$category === 'income' ? 'Total income' : 'Total expenses', '', '', $statement[$category === 'income' ? 'income' : 'expenses']];
                     }
-                    $rows[] = ['Total income', '', '', $statement['income']];
-                    $rows[] = ['Total expenses', '', '', $statement['expenses']];
-                    $rows[] = ['Net surplus / deficit', '', '', (string) BigDecimal::of($statement['income'])->minus($statement['expenses'])];
+                    $rows[] = ['Net surplus / deficit', '', '', $statement['net']];
                     if ($fundId !== null) {
                         $rows[] = ['Unattributed journals excluded', '', '', (string) $statement['unassigned']];
                     }
                 } elseif ($view === 'reconciliation' && $fundReport !== null) {
-                    $rows = [['Measure', 'Amount'], ['Cash and bank', $fundReport['bank_total']], ['Allocated funds', $fundReport['fund_total']], ['Difference', $fundReport['difference']]];
+                    $rows = [['Cash and bank', 'Balance', 'Allocated funds', 'Balance']];
+                    $count = max(count($moneyAccounts), count($fundReport['funds']));
+                    for ($i = 0; $i < $count; ++$i) {
+                        $rows[] = [$moneyAccounts[$i]['name'] ?? '', (string) ($moneyAccounts[$i]['balance'] ?? ''), $fundReport['funds'][$i]['name'] ?? '', (string) ($fundReport['funds'][$i]['balance'] ?? '')];
+                    }
+                    $rows[] = ['Total', $fundReport['bank_total'], 'Total', $fundReport['fund_total']];
+                    $rows[] = ['Difference', $fundReport['difference'], '', ''];
                 } elseif ($view === 'register' && $register !== null) {
                     $rows = [['Date', 'Journal', 'Description', 'Category', 'Money in', 'Money out', 'Running balance'], ['', '', 'Opening balance', '', '', '', $register['opening']]];
                     foreach ($register['lines'] as $line) {
@@ -2334,7 +2557,7 @@ final class Application
                 } elseif ($view === 'general-ledger') {
                     $rows = [['Account', 'Date', 'Journal', 'Description', 'Fund', 'Debit', 'Credit', 'Running balance']];
                     foreach ($ledgers as $group) {
-                        $name = $group['account']['code'].' '.$group['account']['name'];
+                        $name = (($this->company['experience_mode'] ?? 'simple') === 'full' ? $group['account']['code'].' ' : '').$group['account']['name'];
                         $rows[] = [$name, '', '', 'Opening balance', '', '', '', $group['data']['opening']];
                         foreach ($group['data']['lines'] as $line) {
                             $rows[] = [$name, $line['entry_date'], (string) $line['journal_id'], $line['description'], $line['funds'] ?? '', $line['side'] === 'debit' ? $line['base_amount'] : '', $line['side'] === 'credit' ? $line['base_amount'] : '', $line['running']];
@@ -2357,19 +2580,23 @@ final class Application
                     $equity = $service->breakdown($report);
                     $equityAccounts = $this->user['role'] === 'admin' ? $service->classifications() : [];
                     $rows[] = ['Category', 'Code', 'Account', 'Balance'];
-                    foreach ($report['accounts'] as $item) {
-                        if (in_array($item['category'], ['asset', 'liability'], true)) {
-                            $value = BigDecimal::of((string) $item['closing']);
-                            $rows[] = [$item['category'], $item['code'], $item['name'], (string) ($item['category'] === 'asset' ? $value : $value->negated())];
+                    if (($this->company['experience_mode'] ?? 'simple') === 'full') {
+                        foreach ($report['accounts'] as $item) {
+                            if (in_array($item['category'], ['asset', 'liability'], true)) {
+                                $value = BigDecimal::of((string) $item['closing']);
+                                $rows[] = [$item['category'], $item['code'], $item['name'], (string) ($item['category'] === 'asset' ? $value : $value->negated())];
+                            }
                         }
                     }
                     foreach (['assets', 'liabilities'] as $key) {
                         $rows[] = ['', '', $this->translate($key), $report[$key]];
                     }
                     foreach (['unrestricted', 'designated', 'unclassified'] as $class) {
-                        foreach ($report['accounts'] as $item) {
-                            if (($equity['account_classes'][(int) $item['id']] ?? null) === $class) {
-                                $rows[] = [$this->translate('report_equity_'.$class), $item['code'], $item['name'], (string) BigDecimal::of((string) $item['closing'])->negated()];
+                        if (($this->company['experience_mode'] ?? 'simple') === 'full') {
+                            foreach ($report['accounts'] as $item) {
+                                if (($equity['account_classes'][(int) $item['id']] ?? null) === $class) {
+                                    $rows[] = [$this->translate('report_equity_'.$class), $item['code'], $item['name'], (string) BigDecimal::of((string) $item['closing'])->negated()];
+                                }
                             }
                         }
                         $rows[] = ['', '', $this->translate('report_equity_'.$class), $equity['buckets'][$class]];
@@ -2398,7 +2625,7 @@ final class Application
                     $rows[] = ['Ending cash', '', '', $cashFlow['ending']];
                     $rows[] = ['Difference', '', '', $cashFlow['difference']];
                 }
-                $viewData = ['report_view' => $view, 'start' => $start, 'end' => $end, 'period' => $period, 'accounts' => $accounts, 'money_accounts' => $moneyAccounts, 'selected_account' => $account, 'selected_fund' => $fund, 'fund_report' => $fundReport, 'fund_activity' => $fundActivity, 'statement' => $statement, 'register' => $register, 'ledgers' => $ledgers, 'rows' => $rows, 'cash_flow' => $cashFlow, 'cash_flow_accounts' => $cashFlowAccounts, 'cash_flow_classification_available' => $schema >= 18, 'equity_accounts' => $equityAccounts, 'equity_classification_available' => $schema >= 20];
+                $viewData = ['report_view' => $view, 'start' => $start, 'end' => $end, 'period' => $period, 'accounts' => $accounts, 'money_accounts' => $moneyAccounts, 'selected_account' => $account, 'selected_fund' => $fund, 'fund_report' => $fundReport, 'fund_activity' => $fundActivity, 'statement' => $statement, 'register' => $register, 'ledgers' => $ledgers, 'rows' => $rows, 'financial' => $report, 'equity' => $equity, 'cash_flow' => $cashFlow, 'cash_flow_accounts' => $cashFlowAccounts, 'cash_flow_classification_available' => $schema >= 18, 'equity_accounts' => $equityAccounts, 'equity_classification_available' => $schema >= 20];
                 if ($this->text($query, 'export') === 'pdf') {
                     if ($rows === []) {
                         throw new AccountingError('Choose an account or fund before exporting this report.');
@@ -2436,6 +2663,15 @@ final class Application
                         $rows[] = ['Date', 'Journal', 'Description', 'Unclassified net movement'];
                         foreach ($cashFlow['unclassified'] as $item) {
                             $rows[] = [$item['entry_date'], (string) $item['id'], $item['description'], $item['movement']];
+                        }
+                    }
+                    if (($this->company['experience_mode'] ?? 'simple') !== 'full') {
+                        if (in_array($view, ['income-expense', 'trial-balance', 'balance-sheet'], true)) {
+                            $codeIndex = $view === 'trial-balance' ? 0 : 1;
+                            foreach ($rows as &$row) {
+                                array_splice($row, $codeIndex, 1);
+                            }
+                            unset($row);
                         }
                     }
                     $rows = array_merge($metadata, [[]], $rows);

@@ -14,10 +14,15 @@ th { font-weight: bold; } .numeric { text-align: right; white-space: nowrap; }
 thead { display: table-header-group; } tr { page-break-inside: avoid; }
 dt { font-weight: bold; } dd { margin: 0 0 5pt; } .amount-negative { color: #a12626; }
 .section-card { margin-bottom: 12pt; } .context-subtitle, small { color: #536978; }
+.report-document-header { border-bottom: 1pt solid #cbd5da; margin-bottom: 8pt; }
+.report-group th { background: #edf2f6; } .report-total th, .report-total td, tfoot th { font-weight: bold; }
+.report-net { margin-top: 8pt; padding: 8pt; } .report-net-positive { background: #e6f4ec; } .report-net-negative { background: #fcecec; }
+.report-comparison > div { display: inline-block; vertical-align: top; width: 48%; }
+.row-hint { display: block; }
 </style>
 </head>
 <body>
-<p>{{ company.name }}</p>
+{% if report_view is not defined %}<p>{{ company.name }}</p>{% endif %}
 {% block content %}{% endblock %}
 </body>
 </html>

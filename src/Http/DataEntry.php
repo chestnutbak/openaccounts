@@ -50,7 +50,7 @@ final class DataEntry
         }
         $lines = $this->db->prepare('SELECT a.name, l.side, l.currency, l.amount FROM journal_lines l JOIN accounts a ON a.id = l.account_id WHERE l.journal_id = ? ORDER BY l.id');
         $lines->execute([$id]);
-        $receipts = $this->db->prepare('SELECT id, media_type, created_at FROM expense_receipts WHERE journal_id = ? AND created_by = ? AND removed_at IS NULL ORDER BY id');
+        $receipts = $this->db->prepare('SELECT id, media_type, created_at, OCTET_LENGTH(image_data) AS size_bytes FROM expense_receipts WHERE journal_id = ? AND created_by = ? AND removed_at IS NULL ORDER BY id');
         $receipts->execute([$id, $actor]);
         return ['journal' => $journal, 'lines' => $lines->fetchAll(), 'receipts' => $receipts->fetchAll()];
     }

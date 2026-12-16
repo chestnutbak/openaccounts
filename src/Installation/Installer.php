@@ -104,7 +104,11 @@ final class Installer
             if ($target >= 20 && (((int) $version < 20 && $equityClassifications !== 0) || ((int) $version >= 20 && $equityClassifications !== 1))) {
                 throw new \RuntimeException('The equity classification migration is incomplete. Restore the verified backup.');
             }
-            if ((int) $version === 1 && $target >= 2 && $target <= 21) {
+            $categoryMerges = (int) $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'category_merges'")->fetchColumn();
+            if ($target >= 22 && (((int) $version < 22 && $categoryMerges !== 0) || ((int) $version >= 22 && $categoryMerges !== 1))) {
+                throw new \RuntimeException('The category merge migration is incomplete. Restore the verified backup.');
+            }
+            if ((int) $version === 1 && $target >= 2 && $target <= 22) {
                 $tables = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name IN ('invoices', 'invoice_lines')")->fetchColumn();
                 $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name = 'sales_enabled'")->fetchColumn();
                 $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
@@ -113,68 +117,71 @@ final class Installer
                     return true;
                 }
             }
-            if ((int) $version === 2 && $target >= 3 && $target <= 21) {
+            if ((int) $version === 2 && $target >= 3 && $target <= 22) {
                 $money = $this->db->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'money_accounts'")->fetchColumn();
                 $experience = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
                 if ((int) $money === 0 && (int) $experience === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                     return true;
                 }
             }
-            if ((int) $version === 3 && $target >= 4 && $target <= 21) {
+            if ((int) $version === 3 && $target >= 4 && $target <= 22) {
                 $columns = $this->db->query("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'company' AND column_name IN ('experience_mode', 'foreign_currency_enabled')")->fetchColumn();
                 if ((int) $columns === 0 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                     return true;
                 }
             }
-            if ((int) $version === 4 && $target >= 5 && $target <= 21 && (int) $fundTables === 0 && (int) $moneyType === 0) {
+            if ((int) $version === 4 && $target >= 5 && $target <= 22 && (int) $fundTables === 0 && (int) $moneyType === 0) {
                 return true;
             }
-            if ((int) $version === 5 && $target >= 6 && $target <= 21 && $draftTable === 0) {
+            if ((int) $version === 5 && $target >= 6 && $target <= 22 && $draftTable === 0) {
                 return true;
             }
-            if ((int) $version === 6 && $target >= 7 && $target <= 21 && $fundActive === 0) {
+            if ((int) $version === 6 && $target >= 7 && $target <= 22 && $fundActive === 0) {
                 return true;
             }
-            if ((int) $version === 7 && $target >= 8 && $target <= 21 && $fundOwner === 0 && $allocations === 0) {
+            if ((int) $version === 7 && $target >= 8 && $target <= 22 && $fundOwner === 0 && $allocations === 0) {
                 return true;
             }
-            if ((int) $version === 8 && $target >= 9 && $target <= 21 && $receipts === 0) {
+            if ((int) $version === 8 && $target >= 9 && $target <= 22 && $receipts === 0) {
                 return true;
             }
-            if ((int) $version === 9 && $target >= 10 && $target <= 21 && $corrections === 0) {
+            if ((int) $version === 9 && $target >= 10 && $target <= 22 && $corrections === 0) {
                 return true;
             }
-            if ((int) $version === 10 && $target >= 11 && $target <= 21 && $receiptRemoval === 0) {
+            if ((int) $version === 10 && $target >= 11 && $target <= 22 && $receiptRemoval === 0) {
                 return true;
             }
-            if ((int) $version === 11 && $target >= 12 && $target <= 21 && $userLanguage === 0) {
+            if ((int) $version === 11 && $target >= 12 && $target <= 22 && $userLanguage === 0) {
                 return true;
             }
-            if ((int) $version === 12 && $target >= 13 && $target <= 21 && $correctionSetting === 0) {
+            if ((int) $version === 12 && $target >= 13 && $target <= 22 && $correctionSetting === 0) {
                 return true;
             }
-            if ((int) $version === 13 && $target >= 14 && $target <= 21 && $dateSettings === 0) {
+            if ((int) $version === 13 && $target >= 14 && $target <= 22 && $dateSettings === 0) {
                 return true;
             }
-            if ((int) $version === 14 && $target >= 15 && $target <= 21 && $dashboardPreferences === 0) {
+            if ((int) $version === 14 && $target >= 15 && $target <= 22 && $dashboardPreferences === 0) {
                 return true;
             }
-            if ((int) $version === 15 && $target >= 16 && $target <= 21 && $userFundAccess === 0) {
+            if ((int) $version === 15 && $target >= 16 && $target <= 22 && $userFundAccess === 0) {
                 return true;
             }
-            if ((int) $version === 16 && $target >= 17 && $target <= 21) {
+            if ((int) $version === 16 && $target >= 17 && $target <= 22) {
                 return true;
             }
-            if ((int) $version === 17 && $target >= 18 && $target <= 21) {
+            if ((int) $version === 17 && $target >= 18 && $target <= 22) {
                 return true;
             }
-            if ((int) $version === 18 && $target >= 19 && $target <= 21) {
+            if ((int) $version === 18 && $target >= 19 && $target <= 22) {
                 return true;
             }
-            if ((int) $version === 19 && $target >= 20 && $target <= 21) {
+            if ((int) $version === 19 && $target >= 20 && $target <= 22) {
                 return true;
             }
-            if ((int) $version === 20 && $target === 21) {
+            if ((int) $version === 20 && $target >= 21 && $target <= 22) {
+                return true;
+            }
+            if ((int) $version === 21 && $target === 22) {
                 return true;
             }
             if ((int) $version !== $target) {
@@ -222,7 +229,7 @@ final class Installer
                 throw new AccountingError('Installation is already complete.');
             }
             $tables = $this->db->query('SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE()')->fetchAll(PDO::FETCH_COLUMN);
-            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines', 'money_accounts', 'funds', 'journal_funds', 'money_drafts', 'fund_transfers', 'journal_account_funds', 'money_conversions', 'money_batches', 'expense_receipts', 'correction_requests', 'user_dashboard_preferences', 'user_fund_access', 'cash_flow_classifications', 'data_entry_dashboard_preferences', 'equity_classifications']) !== []) {
+            if (array_diff($tables, ['installation', 'users', 'company', 'accounts', 'periods', 'exchange_rates', 'journals', 'journal_lines', 'audit_events', 'invoices', 'invoice_lines', 'money_accounts', 'funds', 'journal_funds', 'money_drafts', 'fund_transfers', 'journal_account_funds', 'money_conversions', 'money_batches', 'expense_receipts', 'correction_requests', 'user_dashboard_preferences', 'user_fund_access', 'cash_flow_classifications', 'data_entry_dashboard_preferences', 'equity_classifications', 'category_merges']) !== []) {
                 throw new AccountingError('Installation requires a dedicated database without unrelated tables.');
             }
             $sql = file_get_contents($this->schemaFile);

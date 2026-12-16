@@ -40,7 +40,14 @@
         const list = form.querySelector('[data-dashboard-list]');
         const add = form.querySelector('[data-dashboard-add]');
         let next = list.children.length;
-        const update = () => { add.disabled = list.children.length >= 24; };
+        const update = () => {
+            list.querySelectorAll('[data-dashboard-row]').forEach((row, index) => {
+                row.querySelectorAll('[name]').forEach(field => {
+                    field.name = field.name.replace(/widgets\[\d+\]/, `widgets[${index}]`);
+                });
+            });
+            add.disabled = list.children.length >= 24;
+        };
         add.addEventListener('click', () => {
             if (list.children.length >= 24) return;
             const type = form.querySelector('[data-dashboard-type]').value;
@@ -67,6 +74,7 @@
             } else if (button.hasAttribute('data-dashboard-down') && row.nextElementSibling) {
                 list.insertBefore(row.nextElementSibling, row);
             }
+            update();
             button.focus();
         });
         update();
@@ -115,18 +123,27 @@
         const submit = () => {
             const start = form.querySelector('[name="start"]');
             const end = form.querySelector('[name="end"]');
-            if (start && end && (!start.value || !end.value || !start.validity.valid || !end.validity.valid || start.value > end.value)) return;
+            if (start && end && !start.disabled && !end.disabled && (!start.value || !end.value || !start.validity.valid || !end.validity.valid || start.value > end.value)) return;
             if (form.checkValidity()) form.requestSubmit();
         };
         form.querySelectorAll('select, input[data-ui-date], input[name="year_choice"]').forEach(field => {
-            field.addEventListener('change', submit);
-        });
-        document.addEventListener('click', event => {
-            if (event.target.closest('[data-print]')) window.print();
+            field.addEventListener('change', () => {
+                if (form.matches('[data-activity-filters]') && field.name === 'period') {
+                    form.querySelectorAll('[name="year_choice"], [name="month_choice"], [name="start"], [name="end"]').forEach(input => { input.disabled = true; });
+                    submit();
+                } else if (form.matches('[data-report-filters]') && field.matches('input[data-ui-date]')) {
+                    form.classList.add('is-dirty');
+                } else {
+                    submit();
+                }
+            });
         });
         form.querySelectorAll('input[type="search"]').forEach(field => {
             field.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(submit, 600); });
             field.addEventListener('search', () => { clearTimeout(timer); submit(); });
+        });
+        document.addEventListener('click', event => {
+            if (event.target.closest('[data-print]')) window.print();
         });
     });
     document.querySelectorAll('[data-activity-feed]').forEach(feed => {
@@ -274,8 +291,11 @@
                 confirmation.id = 'transaction-undo-confirmation';
                 confirmation.hidden = !undo.open;
                 undo.querySelector('summary').setAttribute('aria-controls', confirmation.id);
-                undo.closest('.modal-footer').after(confirmation);
-                undo.addEventListener('toggle', () => { confirmation.hidden = !undo.open; });
+                fragment.querySelector('.transaction-detail-body').append(confirmation);
+                undo.addEventListener('toggle', () => {
+                    confirmation.hidden = !undo.open;
+                    if (undo.open) confirmation.scrollIntoView({ block: 'nearest' });
+                });
             }
             transactionDialog.querySelector('[data-close-dialog]').focus();
         }

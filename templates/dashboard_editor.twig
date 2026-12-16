@@ -19,5 +19,8 @@
 {% endfor %}
 </form>
 <form id="dashboard-reset-form" method="post" action="{{ url('/home/dashboard') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="reset"><input type="hidden" name="return_period" value="{{ period }}"><input type="hidden" name="return_start" value="{{ summary_start }}"><input type="hidden" name="return_end" value="{{ summary_end }}"></form>
-<div class="modal-footer"><button type="submit" form="dashboard-reset-form" class="button-secondary">{{ t('dashboard_reset') }}</button><button type="submit" form="dashboard-edit-form" class="button-primary">{{ t('save') }}</button></div>
+<div class="modal-footer">
+<div class="modal-footer-start"><button type="submit" form="dashboard-reset-form" class="button-secondary">{{ t('dashboard_reset') }}</button></div>
+<div class="modal-footer-end"><button type="button" class="button-secondary" data-close-dialog>{{ t('cancel') }}</button><button type="submit" form="dashboard-edit-form" class="button-primary">{{ t('save') }}</button></div>
+</div>
 </dialog>

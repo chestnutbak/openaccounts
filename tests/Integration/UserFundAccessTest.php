@@ -56,7 +56,7 @@ final class UserFundAccessTest extends TestCase
 
     public function testUpgradeAndAssignmentConstraints(): void
     {
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertSame(0, (int) $this->db->query('SELECT COUNT(*) FROM user_fund_access')->fetchColumn());
         $this->db->exec('DROP TABLE user_fund_access');
         RoleSchema::legacy($this->db);

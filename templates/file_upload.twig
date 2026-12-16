@@ -1,4 +1,6 @@
+{% import 'icons.twig' as icons %}
 <label class="file-dropzone" data-file-dropzone>
+    {{ icons.icon('upload') }}
     <span>{{ t('upload_prompt') }}</span>
     <small>{{ t('expense_receipt_image') }}</small>
     <input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf" {% if required|default(false) %}required{% endif %}>

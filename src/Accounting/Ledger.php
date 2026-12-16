@@ -175,6 +175,9 @@ final class Ledger
             if (!$account) {
                 throw new AccountingError('Account does not exist.');
             }
+            if ($active && $this->effectiveCategory($id) !== $id) {
+                throw new AccountingError('A merged category cannot be restored.');
+            }
             if (in_array($account['category'], ['income', 'expense'], true)) {
                 $role = $this->db->prepare('SELECT role FROM users WHERE id = ? FOR UPDATE');
                 $role->execute([$actor]);
@@ -192,6 +195,95 @@ final class Ledger
             $this->db->prepare('UPDATE accounts SET name = ?, active = ? WHERE id = ?')->execute([trim($name), (int) $active, $id]);
             Database::audit($this->db, $actor, 'account.updated', ['account' => $id, 'active' => $active, 'name' => $name]);
         });
+    }
+
+    private function effectiveCategory(int $id): int
+    {
+        if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 22) {
+            return $id;
+        }
+        $query = $this->db->prepare('SELECT target_id FROM category_merges WHERE source_id = ?');
+        $query->execute([$id]);
+        $target = $query->fetchColumn();
+        return $target === false ? $id : (int) $target;
+    }
+
+    /** @return array<int, int> */
+    public function categoryMerges(): array
+    {
+        if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 22) {
+            return [];
+        }
+        $rows = $this->db->query('SELECT source_id, target_id FROM category_merges')->fetchAll(PDO::FETCH_KEY_PAIR);
+        return array_map('intval', $rows);
+    }
+
+    public function mergeCategory(int $actor, int $source, int $target): void
+    {
+        $this->write($actor, function () use ($actor, $source, $target): void {
+            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 22) {
+                throw new AccountingError('Category merges need a database update.');
+            }
+            if ($source === $target) {
+                throw new AccountingError('Choose a different destination category.');
+            }
+            $query = $this->db->prepare('SELECT id, code, name, category, active, is_group, currency FROM accounts WHERE id IN (?, ?)');
+            $query->execute([$source, $target]);
+            $accounts = [];
+            foreach ($query as $account) {
+                $accounts[(int) $account['id']] = $account;
+            }
+            $from = $accounts[$source] ?? null;
+            $to = $accounts[$target] ?? null;
+            $reserved = ['4100', '4200', '5100', '5200', '5300'];
+            if ($from === null || $to === null || !in_array($from['category'], ['income', 'expense'], true)
+                || $from['category'] !== $to['category'] || $from['is_group'] || $to['is_group']
+                || $from['currency'] !== null || $to['currency'] !== null || !$to['active']
+                || in_array($from['code'], $reserved, true) || in_array($to['code'], $reserved, true)
+                || $this->effectiveCategory($source) !== $source || $this->effectiveCategory($target) !== $target) {
+                throw new AccountingError('Choose two different compatible income or expense categories and an active destination.');
+            }
+            foreach (['cash_flow_classifications', 'equity_classifications'] as $table) {
+                $classification = $this->db->prepare("SELECT classification FROM $table WHERE account_id = ?");
+                $classification->execute([$source]);
+                $sourceClass = $classification->fetchColumn();
+                $classification->execute([$target]);
+                if ($sourceClass !== $classification->fetchColumn()) {
+                    throw new AccountingError('Match the categories’ cash-flow and equity classifications before merging.');
+                }
+            }
+            $pending = $this->db->query("SELECT target_type, target_id, proposal FROM correction_requests WHERE status = 'pending'");
+            $journalUses = $this->db->prepare('SELECT 1 FROM journal_lines l LEFT JOIN category_merges cm ON cm.source_id = l.account_id WHERE l.journal_id = ? AND COALESCE(cm.target_id, l.account_id) = ?');
+            foreach ($pending as $request) {
+                $proposal = json_decode($request['proposal'], true, 512, JSON_THROW_ON_ERROR);
+                if (!is_array($proposal)) {
+                    throw new \RuntimeException('A pending correction proposal is invalid.');
+                }
+                if (isset($proposal['lines']) && !is_array($proposal['lines'])) {
+                    throw new \RuntimeException('A pending correction proposal has invalid lines.');
+                }
+                foreach ($proposal['lines'] ?? [] as $line) {
+                    if (!is_array($line) || !isset($line['account']) || !is_int($line['account'])) {
+                        throw new \RuntimeException('A pending correction proposal has an invalid account.');
+                    }
+                    if ($this->effectiveCategory($line['account']) === $source) {
+                        throw new AccountingError('Resolve pending corrections involving this category before merging.');
+                    }
+                }
+                if ($request['target_type'] === 'journal') {
+                    $journalUses->execute([(int) $request['target_id'], $source]);
+                    if ($journalUses->fetchColumn()) {
+                        throw new AccountingError('Resolve pending corrections involving this category before merging.');
+                    }
+                }
+            }
+            $this->db->prepare("UPDATE journal_lines l JOIN journals j ON j.id = l.journal_id SET l.account_id = ? WHERE l.account_id = ? AND j.status = 'draft'")->execute([$target, $source]);
+            $this->db->prepare('UPDATE invoice_lines l JOIN invoices i ON i.id = l.invoice_id SET l.income_account_id = ? WHERE l.income_account_id = ? AND i.journal_id IS NULL')->execute([$target, $source]);
+            $this->db->prepare('UPDATE category_merges SET target_id = ? WHERE target_id = ?')->execute([$target, $source]);
+            $this->db->prepare('INSERT INTO category_merges (source_id, target_id) VALUES (?, ?)')->execute([$source, $target]);
+            $this->db->prepare('UPDATE accounts SET active = 0 WHERE id = ?')->execute([$source]);
+            Database::audit($this->db, $actor, 'category.merged', ['source' => $source, 'source_name' => $from['name'], 'target' => $target, 'target_name' => $to['name']]);
+        }, true);
     }
 
     /** @param array<string, string> $settings */
@@ -1320,8 +1412,11 @@ final class Ledger
             }
             $lines = [];
             $backdatedMoneyAccounts = [];
+            $mergedCategories = $this->categoryMerges();
             foreach ($journal['lines'] as $line) {
-                $account = $this->account((int) $line['account_id']);
+                $originalAccount = (int) $line['account_id'];
+                $effectiveAccount = $mergedCategories[$originalAccount] ?? $originalAccount;
+                $account = $this->account($effectiveAccount);
                 $baseMoneyAccount = false;
                 if ($version >= 3 && $account['currency'] === $this->company()['base_currency']) {
                     $money = $this->db->prepare('SELECT 1 FROM money_accounts WHERE account_id = ?');
@@ -1339,7 +1434,7 @@ final class Ledger
                     }
                 }
                 $lines[] = [
-                    'account' => (int) $line['account_id'], 'side' => $line['side'] === 'debit' ? 'credit' : 'debit',
+                    'account' => $effectiveAccount, 'side' => $line['side'] === 'debit' ? 'credit' : 'debit',
                     'currency' => $line['currency'], 'amount' => $line['amount'], 'rate' => $line['rate'],
                     'base' => $line['base_amount'], 'delta' => (string) BigDecimal::of($line['position_delta'])->negated(),
                 ];
@@ -1388,9 +1483,14 @@ final class Ledger
         $allocations = $this->db->prepare('SELECT account_id, fund_id FROM journal_account_funds WHERE journal_id = ?');
         $allocations->execute([$id]);
         $funds = $allocations->fetchAll(PDO::FETCH_KEY_PAIR);
+        $mergedCategories = $this->categoryMerges();
         foreach ($journal['lines'] as &$line) {
             $line['fund_id'] = $funds[$line['account_id']] ?? null;
+            $originalAccount = (int) $line['account_id'];
+            $line['account_id'] = $mergedCategories[$originalAccount] ?? $originalAccount;
             $account = $this->account((int) $line['account_id']);
+            $line['name'] = $account['name'];
+            $line['code'] = $account['code'];
             $line['category'] = $account['category'];
             $line['is_money'] = $line['fund_id'] !== null;
             if ($line['currency'] !== $this->company()['base_currency'] || ($account['currency'] !== null && !$line['is_money'])) {

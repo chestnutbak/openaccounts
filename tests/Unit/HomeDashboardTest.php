@@ -100,6 +100,14 @@ final class HomeDashboardTest extends TestCase
         $editor = $twig->render('dashboard_editor.twig', $context);
         self::assertStringContainsString('<dialog class="modal dashboard-editor"', $editor);
         self::assertStringContainsString('data-close-dialog', $editor);
+        self::assertStringContainsString('class="surface-card dashboard-editor-row"', $editor);
+        self::assertStringContainsString('class="btn-icon btn-icon--danger"', $editor);
+        self::assertStringContainsString('aria-label="dashboard_move_up"', $editor);
+        self::assertStringContainsString('name="widgets[0][visible]" value="1"', $editor);
+        self::assertStringContainsString('modal-footer-start', $editor);
+        self::assertStringContainsString('modal-footer-end', $editor);
+        self::assertStringNotContainsString('dashboard_show_widget', $editor);
+        self::assertStringNotContainsString('<fieldset class="dashboard-editor-row"', $editor);
         self::assertStringContainsString('fund:2', $editor);
         self::assertStringContainsString('data-dashboard-template="spotlight"', $editor);
         foreach ($widgets as $widget) {

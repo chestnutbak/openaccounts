@@ -9,6 +9,8 @@ use ZipArchive;
 
 final class VerifiedBackup
 {
+    private const MAX_MANIFEST_BYTES = 16_000_000;
+
     /**
      * The restore database must be dedicated and empty; the caller must prevent
      * application writes for the whole operation.
@@ -73,8 +75,8 @@ final class VerifiedBackup
             throw new \RuntimeException('Cannot open backup archive.');
         }
         try {
-            $data = $zip->getFromName('manifest.json', 4_000_001);
-            if ($data === false || strlen($data) > 4_000_000) {
+            $data = $zip->getFromName('manifest.json', self::MAX_MANIFEST_BYTES + 1);
+            if ($data === false || strlen($data) > self::MAX_MANIFEST_BYTES) {
                 throw new \RuntimeException('Cannot read backup manifest.');
             }
             $manifest = json_decode($data, true, 512, JSON_THROW_ON_ERROR);
@@ -252,7 +254,11 @@ final class VerifiedBackup
                 throw new \RuntimeException('Cannot add database snapshot to backup.');
             }
             $manifest['database.jsonl'] = $hash;
-            if (!$zip->addFromString('manifest.json', json_encode($manifest, JSON_THROW_ON_ERROR))) {
+            $manifestJson = json_encode($manifest, JSON_THROW_ON_ERROR);
+            if (strlen($manifestJson) > self::MAX_MANIFEST_BYTES) {
+                throw new \RuntimeException('Backup manifest exceeds the supported size.');
+            }
+            if (!$zip->addFromString('manifest.json', $manifestJson)) {
                 throw new \RuntimeException('Cannot record the backup manifest.');
             }
         } finally {

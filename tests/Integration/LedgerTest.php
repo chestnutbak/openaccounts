@@ -11,6 +11,7 @@ use OpenAccounts\Accounting\EquityClassification;
 use OpenAccounts\Accounting\ExpenseReceipts;
 use OpenAccounts\Accounting\Ledger;
 use OpenAccounts\Accounting\Reports;
+use OpenAccounts\Authorization\ScopedFundAccess;
 use OpenAccounts\Http\Application;
 use OpenAccounts\Infrastructure\Config;
 use OpenAccounts\Infrastructure\Database;
@@ -66,7 +67,7 @@ final class LedgerTest extends TestCase
     private function resetSchema(): void
     {
         $this->db->exec('SET FOREIGN_KEY_CHECKS = 0');
-        foreach (['equity_classifications', 'data_entry_dashboard_preferences', 'cash_flow_classifications', 'user_fund_access', 'user_dashboard_preferences', 'correction_requests', 'expense_receipts', 'money_batches', 'money_conversions', 'journal_account_funds', 'fund_transfers', 'money_drafts', 'journal_funds', 'funds', 'money_accounts', 'invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
+        foreach (['category_merges', 'equity_classifications', 'data_entry_dashboard_preferences', 'cash_flow_classifications', 'user_fund_access', 'user_dashboard_preferences', 'correction_requests', 'expense_receipts', 'money_batches', 'money_conversions', 'journal_account_funds', 'fund_transfers', 'money_drafts', 'journal_funds', 'funds', 'money_accounts', 'invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'] as $table) {
             $this->db->exec('DROP TABLE IF EXISTS '.$table);
         }
         $this->db->exec('SET FOREIGN_KEY_CHECKS = 1');
@@ -167,6 +168,9 @@ final class LedgerTest extends TestCase
         self::assertStringContainsString('<dt>Total Church Cash</dt><dd class="">$30.00</dd>', $html);
         self::assertStringContainsString('<dt>Designated Fund Balances</dt><dd class="">$20.00</dd>', $html);
         self::assertStringContainsString('<dt>General Fund (Available)</dt><dd class="">$10.00</dd>', $html);
+        self::assertStringContainsString('+$30.00 net change this period', $html);
+        self::assertStringNotContainsString('Additional financial details', $html);
+        self::assertStringContainsString('<small class="row-hint">Checking</small>', $html);
         self::assertMatchesRegularExpression('/name="start"\s+value="2026-01-01"/', $html);
     }
 
@@ -218,6 +222,13 @@ final class LedgerTest extends TestCase
             self::assertSame(200, $csv->getStatusCode(), $view);
             self::assertStringContainsString($view.'.csv', $csv->getHeaderLine('Content-Disposition'));
             self::assertStringContainsString('30', (string) $csv->getBody(), $view);
+            if ($view === 'income-expense') {
+                self::assertStringNotContainsString('4000', (string) $response->getBody());
+                self::assertStringNotContainsString('4000', (string) $csv->getBody());
+            }
+            if ($view === 'reconciliation') {
+                self::assertStringContainsString('Checking', (string) $csv->getBody());
+            }
         }
     }
 
@@ -304,6 +315,7 @@ final class LedgerTest extends TestCase
         }
         $bank = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
         $this->posted([$this->line($bank, 'debit', '40'), $this->line($equity, 'credit', '40')], '2026-01-02');
+        $this->db->exec("UPDATE company SET experience_mode = 'full'");
         $app = $this->application();
         $factory = new ServerRequestFactory();
         $input = ['csrf' => $_SESSION['csrf'], 'account' => (string) $equity, 'classification' => 'designated', 'start' => '2026-01-01', 'end' => '2026-01-31'];
@@ -970,6 +982,8 @@ final class LedgerTest extends TestCase
             $id = (int) $this->db->query('SELECT id FROM expense_receipts')->fetchColumn();
             $page = $app->handle($factory->createServerRequest('GET', 'http://localhost/journals/'.$expense), new Response());
             self::assertStringContainsString('href="/receipts/'.$id.'"', (string) $page->getBody());
+            self::assertStringContainsString('PNG · '.strlen($png).' B', (string) $page->getBody());
+            self::assertSame(strlen($png), (int) (new \OpenAccounts\Accounting\ExpenseReceipts($this->db))->forJournalOnly($expense)[0]['size_bytes']);
             $response = $app->handle($factory->createServerRequest('GET', 'http://localhost/receipts/'.$id), new Response());
             self::assertSame('image/png', $response->getHeaderLine('Content-Type'));
             self::assertSame($png, (string) $response->getBody());
@@ -1063,6 +1077,10 @@ final class LedgerTest extends TestCase
         self::assertStringContainsString('class="modal-summary"', (string) $detail->getBody());
         self::assertStringContainsString('data-receipt-upload', (string) $detail->getBody());
         self::assertStringContainsString('data-receipt-submit', (string) $detail->getBody());
+        self::assertStringContainsString('Enable correction review', (string) $detail->getBody());
+        $this->ledger->setCorrectionsEnabled(1, true);
+        $editable = $this->application()->handle($factory->createServerRequest('GET', 'http://localhost/transactions/journal/'.$expense), new Response());
+        self::assertStringContainsString('data-transaction-correction', (string) $editable->getBody());
         $detail = $app->handle($factory->createServerRequest('GET', 'http://localhost/transactions/fund_transfer/'.$transfer), new Response());
         self::assertSame(200, $detail->getStatusCode());
         self::assertStringContainsString('Missions', (string) $detail->getBody());
@@ -1078,6 +1096,10 @@ final class LedgerTest extends TestCase
             $input = ['csrf' => $_SESSION['csrf'], 'action' => 'add_receipt', 'request_key' => bin2hex(random_bytes(32))];
             $post = $factory->createServerRequest('POST', 'http://localhost/transactions/journal/'.$expense)->withHeader('X-OpenAccounts-Fetch', '1')->withParsedBody($input)->withUploadedFiles(['receipt' => $upload]);
             self::assertSame(200, $app->handle($post, new Response())->getStatusCode());
+            $withReceipt = $app->handle($factory->createServerRequest('GET', 'http://localhost/transactions/journal/'.$expense), new Response());
+            self::assertStringContainsString('receipt-pdf', (string) $withReceipt->getBody());
+            self::assertStringContainsString('PDF · 15 B', (string) $withReceipt->getBody());
+            self::assertStringContainsString('Remove this receipt?', (string) $withReceipt->getBody());
             $home = (string) $app->handle($homeRequest, new Response())->getBody();
             self::assertStringNotContainsString('Expenses missing receipts', $home);
             self::assertStringContainsString('Receipt attached', $home);
@@ -1222,6 +1244,13 @@ final class LedgerTest extends TestCase
         self::assertSame('Corrected supplies', $this->ledger->journal((int) $row['replacement_id'])['description']);
         self::assertSame($fund, (int) $this->db->query('SELECT fund_id FROM journal_account_funds WHERE journal_id = '.(int) $row['replacement_id'])->fetchColumn());
         self::assertSame($receiptId, (int) (new ExpenseReceipts($this->db))->forJournal((int) $row['replacement_id'])[0]['id']);
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $activity = $factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams(['month' => '2026-01', 'receipt' => 'with']);
+        $html = (string) $app->handle($activity, new Response())->getBody();
+        self::assertStringContainsString('Corrected supplies', $html);
+        self::assertStringContainsString('Receipt attached', $html);
+        self::assertStringNotContainsString('Later</a>', $html);
         self::assertSame(4, (int) $this->db->query('SELECT COUNT(*) FROM journals')->fetchColumn());
         $balances = array_column((new Reports($this->db))->fundBalances('2026-12-31'), 'balance', 'id');
         self::assertTrue(BigDecimal::of($balances[$fund])->isEqualTo('-15'));
@@ -1475,7 +1504,7 @@ final class LedgerTest extends TestCase
         $request = (new ServerRequestFactory())->createServerRequest('GET', 'http://localhost/money');
         self::assertSame(503, $app->handle($request, new Response())->getStatusCode());
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertSame('posted', $this->ledger->journal($journal)['status']);
         self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
     }
@@ -1802,8 +1831,8 @@ final class LedgerTest extends TestCase
         self::assertStringContainsString('Building', $page);
         self::assertStringContainsString('$12.50', $page);
         $report = (string) $app->handle($factory->createServerRequest('GET', 'http://localhost/reports?start=2026-01-01&end=2026-12-31')->withQueryParams(['start' => '2026-01-01', 'end' => '2026-12-31']), new Response())->getBody();
-        self::assertStringContainsString('Monthly income &amp; expense by fund', $report);
-        self::assertStringContainsString('Bank vs. fund reconciliation check', $report);
+        self::assertStringContainsString('Income &amp; Expense Statement', $report);
+        self::assertStringContainsString('Bank vs. Fund Reconciliation Check', $report);
         self::assertStringContainsString('$12.50', $report);
         $savings = $this->ledger->addMoneyAccount(1, 'Savings', bin2hex(random_bytes(32)), 'savings');
         $this->ledger->recordMoney(1, 'transfer', $checking, $savings, '2026-01-03', 'Move funds', '5', bin2hex(random_bytes(32)));
@@ -1874,7 +1903,7 @@ final class LedgerTest extends TestCase
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
         self::assertSame('simple', $this->ledger->company()['experience_mode']);
         self::assertSame(1, (int) $this->ledger->company()['foreign_currency_enabled']);
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
     }
 
     public function testUnbalancedJournalFailsWithoutPartialPosting(): void
@@ -2153,7 +2182,7 @@ final class LedgerTest extends TestCase
         }
         $this->db->exec('DROP TABLE invoices');
         Migrations::run($this->db, dirname(__DIR__, 2).'/database');
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         self::assertSame('posted', $this->ledger->journal($journal)['status']);
         self::assertSame(200, $app->handle($request, new Response())->getStatusCode());
     }
@@ -2299,6 +2328,7 @@ final class LedgerTest extends TestCase
         $homeRequest = $factory->createServerRequest('GET', 'http://localhost/')->withQueryParams(['period' => 'custom', 'start' => '2025-12-01', 'end' => '2026-01-31']);
         $home = (string) $app->handle($homeRequest, new Response())->getBody();
         self::assertStringContainsString('Mission designation', $home);
+        self::assertStringContainsString('transaction-type-pill-', $home);
         self::assertStringNotContainsString('Get started', $home);
         self::assertStringContainsString('General Fund → Missions', $home);
         self::assertStringContainsString('Account / Fund', $home);
@@ -2312,6 +2342,11 @@ final class LedgerTest extends TestCase
         self::assertStringContainsString('data-open-dialog="money-transfer"', $money);
         self::assertStringContainsString('Between Funds', $money);
         self::assertStringContainsString('More actions', $money);
+        self::assertStringNotContainsString('class="action-bar"', $money);
+        self::assertSame(8, substr_count($money, 'data-transaction-url="'));
+        self::assertStringContainsString('href="/activity?account='.$account.'"', $money);
+        self::assertStringContainsString('href="/activity?fund='.$fund.'"', $money);
+        self::assertStringContainsString('transaction-type-pill-transfer', $money);
         self::assertStringNotContainsString('Recent fund transfers', $money);
         $first = (string) $app->handle($factory->createServerRequest('GET', 'http://localhost/activity'), new Response())->getBody();
         self::assertStringContainsString('Mission designation', $first);
@@ -2334,6 +2369,15 @@ final class LedgerTest extends TestCase
         self::assertStringContainsString('data-month="2026-01"', $filtered);
         self::assertStringContainsString('page=2&amp;account='.$account.'&amp;search=Entry', $filtered);
         self::assertStringContainsString('$51.00', $filtered);
+        $csvRequest = $factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams(['month' => '2026-01', 'account' => (string) $account, 'export' => 'csv']);
+        $csv = (string) $app->handle($csvRequest, new Response())->getBody();
+        self::assertStringContainsString('"Entry 1",', $csv);
+        self::assertStringContainsString('"Entry 51",', $csv);
+        self::assertStringNotContainsString('Earlier designation', $csv);
+        $this->ledger->setExperience(1, 'full', false);
+        $secondFull = $factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams(['month' => '2026-01', 'account' => (string) $account, 'page' => '2']);
+        $secondFullHtml = (string) $app->handle($secondFull, new Response())->getBody();
+        self::assertMatchesRegularExpression('~Entry 1</a>.*?\\$1\\.00</td>~s', $secondFullHtml);
     }
 
     public function testActivityFiltersAndSummaryUseAllMatchingMoneyMovements(): void
@@ -2359,17 +2403,151 @@ final class LedgerTest extends TestCase
             preg_match_all('~<dd[^>]*>(.*?)</dd>~s', $block[0], $values);
             return array_map(static fn (string $value): string => html_entity_decode(strip_tags($value), ENT_QUOTES | ENT_HTML5, 'UTF-8'), $values[1]);
         };
-        self::assertSame(['$100.00', '$10.00', '$90.00'], $summary($render([])));
+        self::assertSame(['$100.00', '$10.00', '+$90.00'], $summary($render([])));
         $selected = $render(['account' => (string) $checking, 'fund' => '1']);
-        self::assertSame(['$100.00', '$35.00', '$65.00'], $summary($selected));
+        self::assertSame(['$100.00', '$35.00', '+$65.00'], $summary($selected));
         self::assertStringContainsString('Fund move', $selected);
         self::assertStringContainsString('amount-negative">-$5.00', $selected);
-        self::assertSame(['$5.00', '$0.00', '$5.00'], $summary($render(['fund' => (string) $missions])));
+        self::assertSame(['$5.00', '$0.00', '+$5.00'], $summary($render(['fund' => (string) $missions])));
         $search = $render(['account' => (string) $checking, 'search' => 'Bank move']);
         self::assertSame(['$0.00', '$20.00', '-$20.00'], $summary($search));
+        self::assertSame(['$0.00', '$0.00', '$0.00'], $summary($render(['search' => 'No matching activity'])));
         self::assertStringContainsString('Bank move', $search);
         self::assertStringNotContainsString('Supplies', $search);
         self::assertStringContainsString('search=Bank%20move', $search);
+        $this->ledger->setExperience(1, 'full', false);
+        $fundPage = $render(['fund' => '1']);
+        self::assertMatchesRegularExpression('~Fund move</a>.*?\\$65\\.00</td>~s', $fundPage);
+        $accountPage = $render(['account' => (string) $checking]);
+        self::assertMatchesRegularExpression('~Fund move</a>.*?\\$70\\.00</td>~s', $accountPage);
+    }
+
+    public function testActivityReceiptFiltersExportAndRunningBalances(): void
+    {
+        $account = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $this->ledger->recordMoney(1, 'in', $account, $this->accounts['4000'], '2025-12-01', 'Opening gift', '50', bin2hex(random_bytes(32)), 1);
+        $gift = $this->ledger->recordMoney(1, 'in', $account, $this->accounts['4000'], '2026-01-01', 'Gift', '100', bin2hex(random_bytes(32)), 1);
+        $this->ledger->recordMoney(1, 'out', $account, $this->accounts['5000'], '2026-01-02', 'Supplies', '10', bin2hex(random_bytes(32)), 1);
+        $this->db->prepare("INSERT INTO expense_receipts (journal_id, media_type, image_data, sha256, request_key, created_by) VALUES (?, 'image/png', ?, ?, ?, 1)")
+            ->execute([$gift, 'fixture', hash('sha256', 'fixture'), bin2hex(random_bytes(32))]);
+        $this->ledger->setExperience(1, 'full', false);
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $request = static fn (array $filters) => $factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams(['month' => '2026-01', 'account' => (string) $account] + $filters);
+        $full = $app->handle($request([]), new Response());
+        self::assertSame(200, $full->getStatusCode(), (string) $full->getBody());
+        $html = (string) $full->getBody();
+        self::assertStringContainsString('Running Balance', $html);
+        self::assertStringContainsString('4000 ', $html);
+        self::assertStringContainsString('Receipt attached', $html);
+        self::assertMatchesRegularExpression('~Supplies</a>.*?\\$140\\.00</td>~s', $html);
+        self::assertMatchesRegularExpression('~Gift</a>.*?\\$150\\.00</td>~s', $html);
+        $filtered = (string) $app->handle($request(['receipt' => 'missing', 'search' => '10']), new Response())->getBody();
+        self::assertStringContainsString('Supplies</a>', $filtered);
+        self::assertStringNotContainsString('>Gift</a>', $filtered);
+        self::assertStringContainsString('$140.00', $filtered);
+        $csv = $app->handle($request(['receipt' => 'missing', 'search' => '10', 'export' => 'csv']), new Response());
+        self::assertStringContainsString('text/csv', $csv->getHeaderLine('Content-Type'));
+        self::assertStringContainsString('Supplies', (string) $csv->getBody());
+        self::assertStringContainsString('140.00', (string) $csv->getBody());
+        self::assertStringNotContainsString('Gift', (string) $csv->getBody());
+        $with = (string) $app->handle($request(['receipt' => 'with']), new Response())->getBody();
+        self::assertStringContainsString('>Gift</a>', $with);
+        self::assertStringNotContainsString('>Supplies</a>', $with);
+        $this->db->exec('UPDATE expense_receipts SET removed_at = CURRENT_TIMESTAMP');
+        $removed = (string) $app->handle($request(['receipt' => 'with']), new Response())->getBody();
+        self::assertStringNotContainsString('>Gift</a>', $removed);
+        $this->ledger->setExperience(1, 'simple', false);
+        $simple = (string) $app->handle($request([]), new Response())->getBody();
+        self::assertStringNotContainsString('Running Balance', $simple);
+        self::assertStringNotContainsString('4000 ', $simple);
+    }
+
+    public function testActivityPeriodsFilterSummaryExportAndBalances(): void
+    {
+        $account = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $this->db->exec("UPDATE company SET fiscal_start = '07-15' WHERE id = 1");
+        foreach ([
+            ['2025-07-14', 'Earlier faith', '1'],
+            ['2025-07-15', 'Fiscal start faith', '2'],
+            ['2026-01-01', 'Invoice FAITH-7', '4'],
+            ['2026-07-14', 'Fiscal end faith', '8'],
+            ['2026-07-15', 'Next fiscal faith', '16'],
+        ] as [$date, $description, $amount]) {
+            $this->ledger->recordMoney(1, 'in', $account, $this->accounts['4000'], $date, $description, $amount, bin2hex(random_bytes(32)), 1);
+        }
+        $this->ledger->setExperience(1, 'full', false);
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $fetch = static function (array $filters) use ($app, $factory): \Psr\Http\Message\ResponseInterface {
+            return $app->handle($factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams($filters), new Response());
+        };
+        $calendar = $fetch(['period' => 'calendar', 'year' => '2026', 'account' => (string) $account]);
+        self::assertSame(200, $calendar->getStatusCode(), (string) $calendar->getBody());
+        $html = (string) $calendar->getBody();
+        self::assertStringContainsString('name="anchor" value="2026-01"', $html);
+        self::assertStringContainsString('Invoice FAITH-7', $html);
+        self::assertStringNotContainsString('Fiscal start faith', $html);
+        self::assertStringContainsString('+$28.00', $html);
+        self::assertMatchesRegularExpression('~Invoice FAITH-7</a>.*?\\$7\\.00</td>~s', $html);
+        self::assertStringContainsString('period=calendar&amp;year=2025', $html);
+        $fiscal = $fetch(['period' => 'fiscal', 'year' => '2025', 'search' => 'faith']);
+        self::assertSame(200, $fiscal->getStatusCode(), (string) $fiscal->getBody());
+        $html = (string) $fiscal->getBody();
+        self::assertStringContainsString('Fiscal start faith', $html);
+        self::assertStringContainsString('name="anchor" value="2025-07"', $html);
+        self::assertStringContainsString('Fiscal end faith', $html);
+        self::assertStringNotContainsString('Earlier faith', $html);
+        self::assertStringNotContainsString('Next fiscal faith', $html);
+        self::assertStringContainsString('+$14.00', $html);
+        $currentFiscal = $fetch(['period' => 'fiscal']);
+        self::assertStringContainsString('name="year_choice" value="2026"', (string) $currentFiscal->getBody());
+        self::assertStringContainsString('Next fiscal faith', (string) $currentFiscal->getBody());
+        self::assertStringNotContainsString('Fiscal end faith', (string) $currentFiscal->getBody());
+        $customFilters = ['period' => 'custom', 'start' => '2025-07-15', 'end' => '2026-01-01', 'search' => 'faith'];
+        $custom = $fetch($customFilters);
+        self::assertSame(200, $custom->getStatusCode(), (string) $custom->getBody());
+        self::assertStringContainsString('+$6.00', (string) $custom->getBody());
+        self::assertStringNotContainsString('Fiscal end faith', (string) $custom->getBody());
+        $csv = $fetch($customFilters + ['export' => 'csv']);
+        self::assertStringContainsString('Invoice FAITH-7', (string) $csv->getBody());
+        self::assertStringNotContainsString('Fiscal end faith', (string) $csv->getBody());
+        $all = $fetch(['period' => 'all', 'search' => 'faith', 'account' => (string) $account]);
+        self::assertSame(200, $all->getStatusCode(), (string) $all->getBody());
+        self::assertStringContainsString('Earlier faith', (string) $all->getBody());
+        self::assertStringContainsString('Next fiscal faith', (string) $all->getBody());
+        self::assertStringContainsString('+$31.00', (string) $all->getBody());
+        self::assertStringContainsString('data-month="all"', (string) $all->getBody());
+        self::assertStringContainsString('Totals cover the selected period and filters.', (string) $all->getBody());
+        $allCsv = $fetch(['period' => 'all', 'search' => 'FAITH-7', 'export' => 'csv']);
+        self::assertStringContainsString('Invoice FAITH-7', (string) $allCsv->getBody());
+        self::assertStringNotContainsString('Earlier faith', (string) $allCsv->getBody());
+        self::assertSame(400, $fetch(['period' => 'custom', 'start' => '2026-02-01', 'end' => '2026-01-01'])->getStatusCode());
+        self::assertSame(400, $fetch(['period' => 'custom', 'start' => '', 'end' => '2026-01-01'])->getStatusCode());
+        self::assertSame(400, $fetch(['period' => 'fiscal', 'year' => '0999'])->getStatusCode());
+        self::assertSame(400, $fetch(['period' => 'calendar', 'year' => ''])->getStatusCode());
+        self::assertSame(400, $fetch(['period' => 'month', 'year_choice' => '2026', 'month_choice' => ''])->getStatusCode());
+        self::assertSame(400, $fetch(['period' => 'invalid'])->getStatusCode());
+        self::assertSame(200, $fetch(['period' => 'fiscal', 'year' => '9999'])->getStatusCode());
+    }
+
+    public function testActivityYearPaginationPreservesPeriodAndFilters(): void
+    {
+        $account = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        for ($i = 1; $i <= 51; ++$i) {
+            $this->ledger->recordMoney(1, 'in', $account, $this->accounts['4000'], '2026-01-01', 'Faith '.$i, '1', bin2hex(random_bytes(32)), 1);
+        }
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $filters = ['period' => 'calendar', 'year' => '2026', 'search' => 'Faith'];
+        $page = (string) $app->handle($factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams($filters), new Response())->getBody();
+        self::assertStringContainsString('period=calendar&amp;year=2026&amp;page=2&amp;search=Faith', $page);
+        $next = (string) $app->handle($factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams($filters + ['page' => '2']), new Response())->getBody();
+        self::assertStringContainsString('Faith 1</a>', $next);
+        self::assertStringContainsString('+$51.00', $next);
+        $csv = (string) $app->handle($factory->createServerRequest('GET', 'http://localhost/activity')->withQueryParams($filters + ['export' => 'csv']), new Response())->getBody();
+        self::assertStringContainsString('"Faith 1",', $csv);
+        self::assertStringContainsString('"Faith 51",', $csv);
     }
 
     public function testMoneyActivityIncludesBothKindsOfTransferWithoutDoubleCounting(): void
@@ -2422,6 +2600,190 @@ final class LedgerTest extends TestCase
         } catch (AccountingError $e) {
             self::assertStringContainsString('administrators', $e->getMessage());
         }
+    }
+
+    public function testCategoryMergePreservesPostedLinesAndConsolidatesReportsAndReversals(): void
+    {
+        $source = $this->accounts['5000'];
+        $target = $this->ledger->addAccount(1, '5001', 'Ministry supplies', 'expense', null);
+        $third = $this->ledger->addAccount(1, '5002', 'Ministry expenses', 'expense', null);
+        $bank = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $posted = $this->ledger->recordMoney(1, 'out', $bank, $source, '2026-01-02', 'Supplies', '10', bin2hex(random_bytes(32)), 1);
+        $draft = $this->ledger->draft(1, '2026-02-01', 'Draft', [$this->line($source, 'debit', '4'), $this->line($bank, 'credit', '4')], bin2hex(random_bytes(32)));
+        $before = $this->ledger->journal($posted)['lines'];
+        $this->ledger->period(1, '2026-01-01', '2026-01-31', true);
+        $this->ledger->mergeCategory(1, $source, $target);
+        self::assertSame($before, $this->ledger->journal($posted)['lines']);
+        self::assertSame($target, (int) $this->ledger->journal($draft)['lines'][0]['account_id']);
+        self::assertSame(0, (int) $this->db->query('SELECT active FROM accounts WHERE id = '.$source)->fetchColumn());
+        self::assertSame(1, (int) $this->db->query("SELECT COUNT(*) FROM audit_events WHERE action = 'category.merged'")->fetchColumn());
+        $reports = new Reports($this->db);
+        $financial = $reports->financial('2026-01-01', '2026-01-31');
+        self::assertTrue(BigDecimal::of($financial['expenses'])->isEqualTo('10'));
+        $rows = array_column($financial['accounts'], null, 'id');
+        self::assertArrayNotHasKey($source, $rows);
+        self::assertTrue(BigDecimal::of($rows[$target]['movement'])->isEqualTo('10'));
+        $statement = $reports->categoryStatement('2026-01-01', '2026-01-31', 1);
+        self::assertSame(['Ministry supplies'], array_column($statement['rows'], 'name'));
+        self::assertTrue(BigDecimal::of($statement['expenses'])->isEqualTo('10'));
+        self::assertCount(1, $reports->generalLedger('2026-01-01', '2026-01-31', $target)['lines']);
+        self::assertCount(1, $reports->generalLedger('2026-01-01', '2026-01-31', $source)['lines']);
+        self::assertSame('Ministry supplies', $reports->register('2026-01-01', '2026-01-31', $bank, null)['lines'][0]['category']);
+        $correction = $this->ledger->correctionTarget('journal', $posted);
+        self::assertContains($target, array_map('intval', array_column($correction['lines'], 'account_id')));
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $request = $factory->createServerRequest('GET', 'http://localhost/reports')->withQueryParams([
+            'view' => 'general-ledger', 'account' => (string) $source,
+            'period' => 'custom', 'start' => '2026-01-01', 'end' => '2026-01-31',
+        ]);
+        $response = $app->handle($request, new Response());
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('Ministry supplies', (string) $response->getBody());
+        $this->ledger->mergeCategory(1, $target, $third);
+        self::assertSame($third, $this->ledger->categoryMerges()[$source]);
+        $reversal = $this->ledger->reverse(1, $posted, '2026-02-02', bin2hex(random_bytes(32)));
+        self::assertContains($third, array_map('intval', array_column($this->ledger->journal($reversal)['lines'], 'account_id')));
+        self::assertTrue(BigDecimal::of($reports->financial('2026-01-01', '2026-02-28')['expenses'])->isZero());
+        self::assertSame($before, $this->ledger->journal($posted)['lines']);
+        try {
+            $this->ledger->editAccount(1, $source, 'Expenses', true);
+            self::fail('A merged category must not be reactivated.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('cannot be restored', $e->getMessage());
+        }
+    }
+
+    public function testCategoryMergeValidatesPermissionsAndCompatibleDestinations(): void
+    {
+        $source = $this->accounts['5000'];
+        $target = $this->ledger->addAccount(1, '5001', 'Supplies', 'expense', null);
+        $inactive = $this->ledger->addAccount(1, '5002', 'Inactive', 'expense', null);
+        $this->ledger->editAccount(1, $inactive, 'Inactive', false);
+        $accountant = $this->ledger->addUser(1, 'Accountant', 'merge@example.test', 'fixture-password-only', 'accountant');
+        foreach ([[$accountant, $source, $target], [1, $source, $source], [1, $source, $this->accounts['4000']], [1, $source, $inactive], [1, $this->accounts['5100'], $target]] as [$actor, $from, $to]) {
+            try {
+                $this->ledger->mergeCategory($actor, $from, $to);
+                self::fail('An invalid category merge was accepted.');
+            } catch (AccountingError) {
+                self::assertSame([], $this->ledger->categoryMerges());
+            }
+        }
+        $app = $this->application();
+        $factory = new ServerRequestFactory();
+        $get = $factory->createServerRequest('GET', 'http://localhost/admin/categories');
+        self::assertStringContainsString('Merge into', (string) $app->handle($get, new Response())->getBody());
+        $data = ['csrf' => $_SESSION['csrf'], 'action' => 'merge', 'id' => (string) $source, 'target' => (string) $target, 'confirm' => '1'];
+        $post = $factory->createServerRequest('POST', 'http://localhost/admin/categories')->withParsedBody($data);
+        self::assertSame(400, $app->handle($post->withParsedBody(array_replace($data, ['confirm' => ''])), new Response())->getStatusCode());
+        $_SESSION['user'] = $accountant;
+        self::assertSame(403, $app->handle($post, new Response())->getStatusCode());
+        $_SESSION['user'] = 1;
+        self::assertSame(303, $app->handle($post, new Response())->getStatusCode());
+        self::assertSame($target, $this->ledger->categoryMerges()[$source]);
+    }
+
+    public function testCategoryMergeMigrationUpgradesAndDetectsPartialDdl(): void
+    {
+        $this->db->exec('DROP TABLE category_merges');
+        $this->db->exec('UPDATE installation SET schema_version = 21 WHERE id = 1');
+        self::assertTrue($this->installer->installed());
+        Migrations::run($this->db, dirname(__DIR__, 2).'/database');
+        self::assertTrue($this->installer->installed());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        $this->db->exec('UPDATE installation SET schema_version = 21 WHERE id = 1');
+        $this->expectExceptionMessage('category merge migration is incomplete');
+        $this->installer->installed();
+    }
+
+    public function testCategoryMergeHandlesInvoicesAndClassificationSafely(): void
+    {
+        $source = $this->accounts['4000'];
+        $target = $this->ledger->addAccount(1, '4001', 'Offerings', 'income', null);
+        $invoice = $this->ledger->saveInvoice(1, 'MERGE-1', 'Customer', '2026-01-01', '2026-02-01', $this->accounts['1000'], [
+            ['account' => $source, 'description' => 'Service', 'amount' => '10'],
+        ], bin2hex(random_bytes(32)));
+        $cashFlow = new CashFlow($this->db);
+        $cashFlow->classify(1, $source, 'operating');
+        try {
+            $this->ledger->mergeCategory(1, $source, $target);
+            self::fail('Mismatched classifications must not merge.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('classifications', $e->getMessage());
+        }
+        self::assertSame($source, (int) $this->ledger->invoice($invoice)['lines'][0]['income_account_id']);
+        $cashFlow->classify(1, $target, 'operating');
+        $this->ledger->mergeCategory(1, $source, $target);
+        self::assertSame($target, (int) $this->ledger->invoice($invoice)['lines'][0]['income_account_id']);
+        $this->ledger->issueInvoice(1, $invoice);
+        self::assertNotContains($source, array_map('intval', array_column($cashFlow->classifications(), 'id')));
+        $this->expectException(AccountingError::class);
+        $cashFlow->classify(1, $source, 'financing');
+    }
+
+    public function testCategoryMergeRejectsPendingCorrectionsAtomically(): void
+    {
+        $source = $this->accounts['5000'];
+        $target = $this->ledger->addAccount(1, '5001', 'Supplies', 'expense', null);
+        $bank = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $entry = $this->ledger->recordMoney(1, 'out', $bank, $source, '2026-01-01', 'Supplies', '10', bin2hex(random_bytes(32)), 1);
+        $this->ledger->setCorrectionsEnabled(1, true);
+        $lines = [];
+        foreach ($this->ledger->correctionTarget('journal', $entry)['lines'] as $line) {
+            $item = $this->line((int) $line['account_id'], $line['side'], '12');
+            if ($line['is_money']) {
+                $item['fund'] = 1;
+            }
+            $lines[] = $item;
+        }
+        $this->ledger->requestCorrection(1, 'journal', $entry, ['date' => '2026-01-01', 'description' => 'Corrected', 'lines' => $lines], 'Incorrect amount', bin2hex(random_bytes(32)));
+        try {
+            $this->ledger->mergeCategory(1, $source, $target);
+            self::fail('A pending correction must prevent this category merge.');
+        } catch (AccountingError $e) {
+            self::assertStringContainsString('pending corrections', $e->getMessage());
+        }
+        self::assertSame([], $this->ledger->categoryMerges());
+        self::assertSame(1, (int) $this->db->query('SELECT active FROM accounts WHERE id = '.$source)->fetchColumn());
+    }
+
+    public function testCategoryMergeKeepsCashFlowAndEquityClassificationConsistent(): void
+    {
+        $source = $this->accounts['4000'];
+        $target = $this->ledger->addAccount(1, '4001', 'Offerings', 'income', null);
+        $bank = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $this->ledger->recordMoney(1, 'in', $bank, $source, '2026-01-02', 'Gift', '10', bin2hex(random_bytes(32)), 1);
+        $cashFlow = new CashFlow($this->db);
+        $equity = new EquityClassification($this->db);
+        foreach ([$source, $target] as $account) {
+            $cashFlow->classify(1, $account, 'operating');
+            $equity->classify(1, $account, 'designated');
+        }
+        $reports = new Reports($this->db);
+        $this->ledger->mergeCategory(1, $source, $target);
+        $flow = $cashFlow->report('2026-01-01', '2026-01-31');
+        self::assertTrue(BigDecimal::of($flow['buckets']['operating']['net'])->isEqualTo('10'));
+        $position = $equity->breakdown($reports->financial('2026-01-01', '2026-01-31'));
+        self::assertTrue(BigDecimal::of($position['earnings_buckets']['designated'])->isEqualTo('10'));
+        $cashFlow->classify(1, $target, 'financing');
+        $flow = $cashFlow->report('2026-01-01', '2026-01-31');
+        self::assertTrue(BigDecimal::of($flow['buckets']['financing']['net'])->isEqualTo('10'));
+        self::assertTrue(BigDecimal::of($flow['difference'])->isZero());
+        self::assertNotContains($source, array_map('intval', array_column($equity->classifications(), 'id')));
+    }
+
+    public function testCategoryMergeUsesDestinationInScopedFundActivity(): void
+    {
+        $source = $this->accounts['5000'];
+        $target = $this->ledger->addAccount(1, '5001', 'Mission supplies', 'expense', null);
+        $bank = $this->ledger->addMoneyAccount(1, 'Checking', bin2hex(random_bytes(32)));
+        $fund = $this->ledger->addFund(1, 'Missions', bin2hex(random_bytes(32)), $bank);
+        $lead = $this->ledger->addUser(1, 'Lead', 'merge-lead@example.test', 'fixture-password-only', 'fund_lead');
+        $this->db->prepare('INSERT INTO user_fund_access (user_id, fund_id) VALUES (?, ?)')->execute([$lead, $fund]);
+        $this->ledger->recordMoney(1, 'out', $bank, $source, '2026-01-02', 'Supplies', '10', bin2hex(random_bytes(32)), $fund);
+        $this->ledger->mergeCategory(1, $source, $target);
+        $activity = (new ScopedFundAccess($this->db))->activity($lead, $fund, '2026-01-01', '2026-01-31');
+        self::assertSame(['Mission supplies'], array_column($activity, 'category'));
     }
 
     public function testHttpScreensRenderAndReaderCannotMutate(): void

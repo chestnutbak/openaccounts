@@ -51,14 +51,14 @@ final class DashboardPreferencesTest extends TestCase
     {
         $root = dirname(__DIR__, 2);
         $installer = new Installer($this->db, $root.'/database/migrations/001_initial.sql', str_repeat('a', 64));
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
         $this->db->exec('DROP TABLE user_fund_access, user_dashboard_preferences');
         RoleSchema::legacy($this->db);
         $this->db->exec('UPDATE installation SET schema_version = 14 WHERE id = 1');
         self::assertTrue($installer->installed());
         Migrations::run($this->db, $root.'/database');
         self::assertTrue($installer->installed());
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn());
 
         $this->db->exec("INSERT INTO users (name, email, password_hash, role) VALUES ('Second', 'second@example.test', 'unused', 'reader')");
         $second = (int) $this->db->lastInsertId();

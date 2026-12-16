@@ -21,10 +21,11 @@ final class CashFlow
         if ($version < 18) {
             return [];
         }
-        return $this->db->query('SELECT a.id, a.code, a.name, a.category, a.active, c.classification
+        $unmerged = $version >= 22 ? 'AND NOT EXISTS (SELECT 1 FROM category_merges cm WHERE cm.source_id = a.id)' : '';
+        return $this->db->query("SELECT a.id, a.code, a.name, a.category, a.active, c.classification
             FROM accounts a LEFT JOIN money_accounts m ON m.account_id = a.id
             LEFT JOIN cash_flow_classifications c ON c.account_id = a.id
-            WHERE a.is_group = 0 AND m.account_id IS NULL ORDER BY a.code, a.id')->fetchAll();
+            WHERE a.is_group = 0 AND m.account_id IS NULL $unmerged ORDER BY a.code, a.id")->fetchAll();
     }
 
     public function classify(int $actor, int $account, string $classification): void
@@ -36,13 +37,15 @@ final class CashFlow
             if ($user->fetchColumn() !== 'admin') {
                 throw new AccountingError('You do not have permission to change this data.');
             }
-            if ((int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() < 18) {
+            $version = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn();
+            if ($version < 18) {
                 throw new AccountingError('Cash-flow classifications need a database update.');
             }
             if (!in_array($classification, ['', 'operating', 'investing', 'financing'], true)) {
                 throw new AccountingError('Choose a valid cash-flow classification.');
             }
-            $query = $this->db->prepare('SELECT a.id, c.classification FROM accounts a LEFT JOIN money_accounts m ON m.account_id = a.id LEFT JOIN cash_flow_classifications c ON c.account_id = a.id WHERE a.id = ? AND a.is_group = 0 AND m.account_id IS NULL');
+            $unmerged = $version >= 22 ? 'AND NOT EXISTS (SELECT 1 FROM category_merges cm WHERE cm.source_id = a.id)' : '';
+            $query = $this->db->prepare("SELECT a.id, c.classification FROM accounts a LEFT JOIN money_accounts m ON m.account_id = a.id LEFT JOIN cash_flow_classifications c ON c.account_id = a.id WHERE a.id = ? AND a.is_group = 0 AND m.account_id IS NULL $unmerged");
             $query->execute([$account]);
             $row = $query->fetch();
             if (!$row) {
@@ -87,7 +90,9 @@ final class CashFlow
             WHERE j.status = 'posted' AND j.entry_date <= ?");
         $balances->execute([$start, $end]);
         $balance = $balances->fetch();
-        $join = $version >= 18 ? 'LEFT JOIN cash_flow_classifications c ON c.account_id = l.account_id' : '';
+        $mergeJoin = $version >= 22 ? 'LEFT JOIN category_merges cm ON cm.source_id = l.account_id' : '';
+        $classificationAccount = $version >= 22 ? 'COALESCE(cm.target_id, l.account_id)' : 'l.account_id';
+        $join = $version >= 18 ? "$mergeJoin LEFT JOIN cash_flow_classifications c ON c.account_id = $classificationAccount" : '';
         $classification = $version >= 18 ? 'c.classification' : 'NULL';
         $journals = $this->db->prepare("SELECT j.id, j.entry_date, j.description,
             SUM(CASE WHEN m.account_id IS NOT NULL THEN CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END ELSE 0 END) AS movement,

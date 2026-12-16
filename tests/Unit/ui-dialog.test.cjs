@@ -64,3 +64,54 @@ test('button openers still open their dialog', () => {
     assert.equal(fire().defaultPrevented, true);
     assert.equal(dialog.open, true);
 });
+
+test('report filters wait for custom date changes and submit selections', () => {
+    let submissions = 0;
+    const dirty = new Set();
+    const date = { value: '2026-01-01', validity: { valid: true }, matches: selector => selector === 'input[data-ui-date]', addEventListener(_type, fn) { this.change = fn; } };
+    const end = { value: '2026-01-31', validity: { valid: true }, matches: () => true, addEventListener(_type, fn) { this.change = fn; } };
+    const select = { matches: () => false, addEventListener(_type, fn) { this.change = fn; } };
+    const form = {
+        classList: { add(value) { dirty.add(value); } },
+        matches: selector => selector === '[data-report-filters]',
+        querySelector(selector) { return selector === '[name="start"]' ? date : selector === '[name="end"]' ? end : null; },
+        querySelectorAll(selector) { return selector.startsWith('select,') ? [date, end, select] : []; },
+        checkValidity: () => true, requestSubmit() { submissions++; },
+    };
+    const document = {
+        documentElement: { classList: { add() {} } }, body: { dataset: {} },
+        querySelector(selector) { return selector === '.toast-region' ? { setAttribute() {}, querySelector() { return null; } } : null; },
+        querySelectorAll(selector) { return selector === 'form[data-auto-submit]' ? [form] : []; },
+        getElementById() { return null; }, addEventListener() {},
+    };
+    vm.runInNewContext(script, { document, location: { href: 'https://example.test/reports' }, URL });
+    date.change();
+    assert.equal(submissions, 0);
+    assert.equal(dirty.has('is-dirty'), true);
+    select.change();
+    assert.equal(submissions, 1);
+});
+
+test('activity period can change even when custom dates are invalid', () => {
+    let submissions = 0;
+    const start = { name: 'start', value: '2026-02-01', disabled: false, validity: { valid: true } };
+    const end = { name: 'end', value: '2026-01-01', disabled: false, validity: { valid: true } };
+    const period = { name: 'period', addEventListener(_type, fn) { this.change = fn; } };
+    const form = {
+        matches: selector => selector === '[data-activity-filters]',
+        querySelector(selector) { return selector === '[name="start"]' ? start : selector === '[name="end"]' ? end : null; },
+        querySelectorAll(selector) { return selector.startsWith('select,') ? [period] : selector.startsWith('[name="year_choice"]') ? [start, end] : []; },
+        checkValidity: () => true, requestSubmit() { submissions++; },
+    };
+    const document = {
+        documentElement: { classList: { add() {} } }, body: { dataset: {} },
+        querySelector(selector) { return selector === '.toast-region' ? { setAttribute() {}, querySelector() { return null; } } : null; },
+        querySelectorAll(selector) { return selector === 'form[data-auto-submit]' ? [form] : []; },
+        getElementById() { return null; }, addEventListener() {},
+    };
+    vm.runInNewContext(script, { document, location: { href: 'https://example.test/activity' }, URL });
+    period.change();
+    assert.equal(submissions, 1);
+    assert.equal(start.disabled, true);
+    assert.equal(end.disabled, true);
+});

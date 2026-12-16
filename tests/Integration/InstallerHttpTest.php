@@ -17,7 +17,7 @@ final class InstallerHttpTest extends TestCase
     private PDO $db;
     private string $storage;
     /** @var list<string> */
-    private const TABLES = ['equity_classifications', 'data_entry_dashboard_preferences', 'cash_flow_classifications', 'user_fund_access', 'user_dashboard_preferences', 'correction_requests', 'expense_receipts', 'money_batches', 'money_conversions', 'journal_account_funds', 'fund_transfers', 'money_drafts', 'journal_funds', 'funds', 'money_accounts', 'invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'];
+    private const TABLES = ['category_merges', 'equity_classifications', 'data_entry_dashboard_preferences', 'cash_flow_classifications', 'user_fund_access', 'user_dashboard_preferences', 'correction_requests', 'expense_receipts', 'money_batches', 'money_conversions', 'journal_account_funds', 'fund_transfers', 'money_drafts', 'journal_funds', 'funds', 'money_accounts', 'invoice_lines', 'invoices', 'audit_events', 'journal_lines', 'journals', 'exchange_rates', 'periods', 'accounts', 'company', 'users', 'installation'];
 
     protected function setUp(): void
     {
@@ -97,7 +97,7 @@ final class InstallerHttpTest extends TestCase
         self::assertStringContainsString('name="email"', (string) $login->getBody());
         self::assertStringNotContainsString('record-menu', (string) $login->getBody());
         self::assertSame('Fresh installer', $this->db->query('SELECT name FROM company WHERE id=1')->fetchColumn());
-        self::assertSame(21, (int) $this->db->query('SELECT schema_version FROM installation WHERE id=1')->fetchColumn());
+        self::assertSame(22, (int) $this->db->query('SELECT schema_version FROM installation WHERE id=1')->fetchColumn());
         self::assertSame(1, (int) $this->db->query('SELECT COUNT(*) FROM users WHERE role = "admin"')->fetchColumn());
         self::assertSame(403, $app->handle($get, new Response())->getStatusCode());
         self::assertSame(403, $app->handle($post->withParsedBody($input), new Response())->getStatusCode());

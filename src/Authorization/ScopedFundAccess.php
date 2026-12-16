@@ -61,6 +61,9 @@ final class ScopedFundAccess
         }
 
         $allocation = 'COALESCE(jaf.fund_id, default_fund.id)';
+        $merged = (int) $this->db->query('SELECT schema_version FROM installation WHERE id = 1')->fetchColumn() >= 22;
+        $mergeJoin = $merged ? 'LEFT JOIN category_merges cm ON cm.source_id = l.account_id' : '';
+        $accountId = $merged ? 'COALESCE(cm.target_id, l.account_id)' : 'l.account_id';
         $query = $this->db->prepare("SELECT j.id, j.entry_date, j.description,
                 MAX(CASE WHEN m.account_id IS NOT NULL THEN l.side END) AS cash_side,
                 MAX(CASE WHEN m.account_id IS NOT NULL THEN l.base_amount END) AS cash_amount,
@@ -76,7 +79,7 @@ final class ScopedFundAccess
                   - SUM(CASE WHEN m.account_id IS NULL AND a.category = 'expense' THEN CASE WHEN l.side = 'debit' THEN l.base_amount ELSE -l.base_amount END ELSE 0 END) AS category_movement
             FROM journals j
             JOIN journal_lines l ON l.journal_id = j.id
-            JOIN accounts a ON a.id = l.account_id
+            $mergeJoin JOIN accounts a ON a.id = $accountId
             LEFT JOIN money_accounts m ON m.account_id = l.account_id
             LEFT JOIN journal_account_funds jaf ON jaf.journal_id = j.id AND jaf.account_id = l.account_id
             LEFT JOIN funds default_fund ON default_fund.account_id = l.account_id AND default_fund.is_default = 1

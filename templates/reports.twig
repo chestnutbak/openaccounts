@@ -10,59 +10,25 @@
 <label>{{ t('start') }}{{ date_input('start', start) }}</label>
 <label>{{ t('end') }}{{ date_input('end', end) }}</label>
 {% endif %}
-{% if company.experience_mode|default('simple') == 'full' %}<label>{{ t('general_ledger') }}<select name="account"><option value="">{{ t('none') }}</option>{% for account in accounts %}<option value="{{ account.id }}" {{ selected_account == account.id ? 'selected' : '' }}>{{ account.code }} {{ account.name }}</option>{% endfor %}</select></label>{% endif %}
 <noscript><button class="button-secondary">{{ t('run_report') }}</button></noscript>
 <button class="button-secondary" name="export" value="pdf">{{ t('report_export_pdf') }}</button><button type="button" class="button-secondary" data-print>{{ t('print_save_pdf') }}</button></form>{% endif %}</div>
 <p class="context-subtitle">{{ start|display_date }} &ndash; {{ end|display_date }}</p>
 {% if cash is not null %}
-<dl class="summary-grid report-kpis"><div><dt>{{ t('total_church_cash') }}</dt><dd class="{{ cash < 0 ? 'amount-negative' : '' }}">{{ cash|money(company.base_currency) }}</dd><small>{{ cash_change|money(company.base_currency) }} {{ t('this_period') }}</small></div>
+<dl class="summary-grid report-kpis"><div><dt>{{ t('total_church_cash') }}</dt><dd class="{{ cash < 0 ? 'amount-negative' : '' }}">{{ cash|money(company.base_currency) }}</dd><small><span class="status-pill {{ cash_change < 0 ? 'status-pill-negative' : (cash_change > 0 ? 'status-pill-positive' : '') }}">{{ cash_change > 0 ? '+' : '' }}{{ cash_change|money(company.base_currency) }} {{ t('report_net_change_period') }}</span></small></div>
 {% if fund_activity %}<div><dt>{{ t('designated_fund_balances') }}</dt><dd class="{{ designated_cash < 0 ? 'amount-negative' : '' }}">{{ designated_cash|money(company.base_currency) }}</dd></div><div><dt>{{ t('general_fund_available') }}</dt><dd class="{{ general_cash < 0 ? 'amount-negative' : '' }}">{{ general_cash|money(company.base_currency) }}</dd></div>{% endif %}</dl>
 {% endif %}
 {% if fund_activity %}
 <section class="section-card"><div class="section-card-header"><div><h2>{{ t('fund_period_activity') }}</h2><p>{{ t('fund_period_activity_help') }}</p></div></div>
-<div class="scroll"><table><thead><tr><th>{{ t('fund') }}</th><th class="numeric">{{ t('opening') }}</th><th class="numeric">{{ t('income') }}</th><th class="numeric">{{ t('expenses') }}</th><th class="numeric">{{ t('transfers_adjustments') }}</th><th class="numeric">{{ t('net_change') }}</th><th class="numeric">{{ t('closing') }}</th></tr></thead><tbody>
-{% for fund in fund_activity.funds %}<tr><td><a href="{{ url('/reports?view=register&period=custom&start=' ~ start ~ '&end=' ~ end ~ '&fund=' ~ fund.id) }}">{{ fund.name }}</a>{% if fund.account %} &mdash; {{ fund.account }}{% endif %}</td>{% for key in ['opening', 'income', 'expenses', 'adjustments', 'net', 'ending'] %}<td class="numeric {{ fund[key] < 0 ? 'amount-negative' : '' }}">{{ fund[key]|money(company.base_currency) }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="7">{{ t('fund_empty') }}</td></tr>{% endfor %}
-</tbody><tfoot><tr><th>{{ t('total') }}</th>{% for key in ['opening', 'income', 'expenses', 'adjustments', 'net', 'ending'] %}<th class="numeric">{{ fund_activity.totals[key]|money(company.base_currency) }}</th>{% endfor %}</tr></tfoot></table></div></section>
+<div class="scroll"><table><thead><tr><th>{{ t('fund') }}</th><th class="numeric">{{ t('opening') }}</th><th class="numeric">{{ t('report_income_in') }}</th><th class="numeric">{{ t('report_expenses_out') }}</th><th class="numeric">{{ t('net_change') }}</th><th class="numeric">{{ t('current_balance') }}</th></tr></thead><tbody>
+{% for fund in fund_activity.funds %}<tr><td><a href="{{ url('/reports?view=register&period=custom&start=' ~ start ~ '&end=' ~ end ~ '&fund=' ~ fund.id) }}">{{ fund.name }}</a>{% if fund.account %}<small class="row-hint">{{ fund.account }}</small>{% endif %}</td>{% for key in ['opening', 'income', 'expenses', 'net', 'ending'] %}<td class="numeric {{ fund[key] < 0 ? 'amount-negative' : '' }}">{{ fund[key]|money(company.base_currency) }}</td>{% endfor %}</tr>{% else %}<tr><td colspan="6">{{ t('fund_empty') }}</td></tr>{% endfor %}
+</tbody><tfoot><tr><th>{{ t('total') }}</th>{% for key in ['opening', 'income', 'expenses', 'net', 'ending'] %}<th class="numeric">{{ fund_activity.totals[key]|money(company.base_currency) }}</th>{% endfor %}</tr></tfoot></table></div></section>
 {% endif %}
 <section class="section-card"><div class="section-card-header"><div><h2>{{ t('report_directory') }}</h2><p>{{ t('report_directory_help') }}</p></div></div><div class="section-card-body reports-directory">
 <div><h3>{{ t('report_leadership') }}</h3>
 {% for slug, label in {'fund-summary':'report_fund_summary', 'income-expense':'report_income_expense', 'reconciliation':'report_reconciliation', 'register':'report_register'} %}<p><a href="{{ url('/reports?view=' ~ slug ~ '&period=custom&start=' ~ start ~ '&end=' ~ end) }}">{{ t(label) }}{% if not pdf|default(false) %} {{ icons.icon('arrow-right') }}{% endif %}</a></p>{% endfor %}</div>
-<div><h3>{{ t('report_accounting') }} <span class="status-pill">{{ t('full_accounting') }}</span></h3>
+{% if pdf|default(false) or company.experience_mode|default('simple') == 'full' %}<div><h3>{{ t('report_accounting') }} <span class="status-pill">{{ t('full_accounting') }}</span></h3>
 {% for slug, label in {'general-ledger':'general_ledger', 'trial-balance':'report_trial_balance', 'balance-sheet':'balance_sheet', 'cash-flow':'report_cash_flow'} %}<p><a href="{{ url('/reports?view=' ~ slug ~ '&period=custom&start=' ~ start ~ '&end=' ~ end) }}">{{ t(label) }}{% if not pdf|default(false) %} {{ icons.icon('arrow-right') }}{% endif %}</a></p>{% endfor %}</div>
+{% else %}<details class="reports-accounting"><summary class="compact-card-header"><h3>{{ t('report_accounting') }} <span class="status-pill">{{ t('full_accounting') }}</span></h3>{{ icons.icon('chevron-down') }}</summary>
+{% for slug, label in {'general-ledger':'general_ledger', 'trial-balance':'report_trial_balance', 'balance-sheet':'balance_sheet', 'cash-flow':'report_cash_flow'} %}<p><a href="{{ url('/reports?view=' ~ slug ~ '&period=custom&start=' ~ start ~ '&end=' ~ end) }}">{{ t(label) }} {{ icons.icon('arrow-right') }}</a></p>{% endfor %}</details>{% endif %}
 </div></section>
-{% if pdf|default(false) %}<section class="section-card"><h2>{{ t('report_legacy_details') }}</h2>{% else %}<details class="section-card"><summary class="section-card-header">{{ t('report_legacy_details') }}</summary>{% endif %}<div class="section-card-body">
-{% if fund_report %}
-<section><h2>{{ t('fund_balances') }}</h2><p class="context-subtitle">{{ t('fund_report_help') }}</p>
-<div class="scroll"><table><thead><tr><th>{{ t('fund') }}</th><th class="numeric">{{ t('money_balance') }}</th></tr></thead><tbody>
-{% for fund in fund_report.funds %}<tr><td>{{ fund.name }}{% if fund.account %} &mdash; {{ fund.account }}{% endif %}</td><td class="numeric">{{ fund.balance|money(company.base_currency) }}</td></tr>
-{% else %}<tr><td colspan="2">{{ t('fund_empty') }}</td></tr>{% endfor %}
-</tbody></table></div></section>
-<section><h2>{{ t('monthly_funds') }}</h2><p class="context-subtitle">{{ t('fund_month_help') }}</p>
-<div class="scroll"><table><thead><tr><th>{{ t('month') }}</th><th>{{ t('fund') }}</th><th class="numeric">{{ t('income') }}</th><th class="numeric">{{ t('expenses') }}</th></tr></thead><tbody>
-{% for row in fund_report.months %}<tr><td>{{ row.month|display_month }}</td><td>{{ row.fund_id is null ? t('report_unassigned') : row.fund }}{% if row.fund_account|default(null) %} &mdash; {{ row.fund_account }}{% endif %}</td><td class="numeric">{{ row.income|money(company.base_currency) }}</td><td class="numeric">{{ row.expenses|money(company.base_currency) }}</td></tr>
-{% else %}<tr><td colspan="4">{{ t('fund_no_months') }}</td></tr>{% endfor %}
-</tbody></table></div></section>
-<section><h2>{{ t('fund_reconciliation') }}</h2><dl>
-<dt>{{ t('accounts_total') }}</dt><dd>{{ fund_report.bank_total|money(company.base_currency) }}</dd>
-<dt>{{ t('funds_total') }}</dt><dd>{{ fund_report.fund_total|money(company.base_currency) }}</dd>
-<dt>{{ t('difference') }}</dt><dd>{{ fund_report.difference|money(company.base_currency) }}</dd>
-</dl></section>
-{% else %}<p>{{ t('funds_upgrade') }}</p>{% endif %}
-<h2>{{ t('profit_loss') }}</h2>
-<dl>{% for key in ['income','expenses','profit'] %}<dt>{{ t(key) }}</dt><dd>{{ report[key]|money(company.base_currency) }}</dd>{% endfor %}</dl>
-<h2>{{ t('balance_sheet') }}</h2>
-<dl>{% for key, label in {'assets':'assets','liabilities':'liabilities','equity':'equity','unclosed_earnings':'earnings','equation':'equation'} %}{% if key != 'equation' or company.experience_mode|default('simple') == 'full' %}<dt>{{ t(label) }}</dt><dd>{{ report[key]|money(company.base_currency) }}</dd>{% endif %}{% endfor %}</dl>
-{% if company.experience_mode|default('simple') == 'full' %}
-<h2>{{ t('trial_balance') }}</h2>
-<div class="scroll"><table><thead><tr><th>{{ t('code') }}</th><th>{{ t('account') }}</th><th class="numeric">{{ t('opening') }}</th><th class="numeric">{{ t('movement') }}</th><th class="numeric">{{ t('closing') }}</th></tr></thead><tbody>
-{% for account in report.accounts %}<tr><td>{{ account.code }}</td><td><a href="{{ url('/reports?start=' ~ start ~ '&end=' ~ end ~ '&account=' ~ account.id) }}">{{ account.name }}</a></td><td class="numeric">{{ account.opening|money(company.base_currency) }}</td><td class="numeric">{{ account.movement|money(company.base_currency) }}</td><td class="numeric">{{ account.closing|money(company.base_currency) }}</td></tr>{% endfor %}
-</tbody></table></div>
-{% if ledger %}
-<h2>{{ t('general_ledger') }}</h2>{% if pdf|default(false) %}{% for account in accounts %}{% if selected_account == account.id %}<p>{{ t('account') }}: {{ account.code }} {{ account.name }}</p>{% endif %}{% endfor %}{% endif %}<p>{{ t('opening') }}: {{ ledger.opening|money(company.base_currency) }}</p>
-<div class="scroll"><table><thead><tr><th>{{ t('date') }}</th><th>{{ t('description') }}</th><th>{{ t('side') }}</th><th class="numeric">{{ t('amount') }}</th><th class="numeric">{{ t('base_amount') }}</th><th class="numeric">{{ t('running') }}</th></tr></thead><tbody>
-{% for line in ledger.lines %}<tr><td>{{ line.entry_date|display_date }}</td><td><a href="{{ url('/journals/' ~ line.journal_id) }}">{{ line.description }}</a></td><td>{{ t(line.side) }}</td><td class="numeric">{{ line.amount|money(line.currency) }}</td><td class="numeric">{{ line.base_amount|money(company.base_currency) }}</td><td class="numeric">{{ line.running|money(company.base_currency) }}</td></tr>{% endfor %}
-</tbody></table></div>
-{% endif %}
-{% endif %}
-</div>{% if pdf|default(false) %}</section>{% else %}</details>{% endif %}
 {% endblock %}

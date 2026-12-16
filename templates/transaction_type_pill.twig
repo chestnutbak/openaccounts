@@ -1,0 +1,3 @@
+{% macro pill(kind, label) %}
+<span class="transaction-type-pill{% if kind in ['money_in', 'in'] %} transaction-type-pill-in{% elseif kind in ['money_out', 'out'] %} transaction-type-pill-out{% elseif kind == 'transfer' or kind == 'fund_transfer' %} transaction-type-pill-transfer{% endif %}">{{ label }}</span>
+{% endmacro %}

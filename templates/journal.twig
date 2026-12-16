@@ -42,7 +42,7 @@
 {% endif %}
 {% if receipt_available %}
 <section><h2>{{ t('expense_receipts') }}</h2>
-{% if receipts %}<ul>{% for receipt in receipts %}<li><a href="{{ url('/receipts/' ~ receipt.id) }}" target="_blank" rel="noopener">{{ t('expense_view_receipt') }} {{ loop.index }}</a></li>{% endfor %}</ul>{% else %}<p>{{ t('expense_no_receipts') }}</p>{% endif %}
+{% for receipt in receipts %}{% include 'receipt_card.twig' with {receipt_index: loop.index, receipt_url: url('/receipts/' ~ receipt.id)} %}{% else %}<p>{{ t('expense_no_receipts') }}</p>{% endfor %}
 {% if user.role != 'reader' %}<form method="post" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="action" value="add_receipt"><input type="hidden" name="request_key" value="{{ request_key }}">
 <label>{{ t('expense_receipt_image') }}<input type="file" name="receipt" accept="image/jpeg,image/png,application/pdf" required></label>
